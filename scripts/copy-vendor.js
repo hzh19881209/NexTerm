@@ -9,7 +9,9 @@ fs.mkdirSync(vendor, { recursive: true });
 // 滚轮本地接管，使 Codex 等 TUI 运行中可上翻），不再直接拷贝 node_modules 原文件。
 const assets = [
   ['@xterm/xterm/css/xterm.css', 'xterm.css'],
-  ['@xterm/addon-fit/lib/addon-fit.js', 'addon-fit.js']
+  ['@xterm/addon-fit/lib/addon-fit.js', 'addon-fit.js'],
+  ['@xterm/addon-webgl/lib/addon-webgl.js', 'addon-webgl.js'],
+  ['@xterm/addon-unicode11/lib/addon-unicode11.js', 'addon-unicode11.js']
 ];
 // noVNC 前端启动文件不在仓库里（public/vendor/ 被忽略），每次构建重新生成。
 // 需要网络；失败会中止构建，避免发布出坏掉的 Windows VNC 功能。
@@ -44,5 +46,9 @@ try {
 
 for (const [source, destination] of assets) {
   const from = path.join(root, 'node_modules', source);
-  if (fs.existsSync(from)) fs.copyFileSync(from, path.join(vendor, destination));
+  if (!fs.existsSync(from)) {
+    console.error(`[copy-vendor] 缺少依赖文件 ${source}，中止构建`);
+    process.exit(1);
+  }
+  fs.copyFileSync(from, path.join(vendor, destination));
 }

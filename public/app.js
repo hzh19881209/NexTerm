@@ -145,6 +145,7 @@
     state.tabs.forEach((tab) => {
       if (!tab.terminal) return;
       tab.terminal.options.fontSize = terminalFontSize;
+      clearTerminalTextureAtlas(tab);
       if (tab.id === state.activeTab) setTimeout(() => {
         if (!tab.view?.classList.contains('hidden')) {
           scheduleTerminalFit(tab);
@@ -464,7 +465,7 @@
     const initialCwd = String(options.initialCwd || options.currentDirectory || '');
     const approvalEnabled = options.approvalEnabled === true;
     const approvalRememberAll = options.approvalRememberAll === true;
-    return { id:options.id || crypto.randomUUID(), serverId:server.id, name:String(options.name || server.name), initialCwd, currentDirectory:String(options.currentDirectory || initialCwd), kind, vnc:null, connected:false, ws:null, wsGeneration:0, reconnectBlocked:false, terminal:null, fit:null, resizeFrame:null, sftp:false, upload:null, lastSeq:0, restoring:false, restoreGeneration:0, reconnectTimer:null, reconnectAttempt:0, manualClose:false, needsAttention:false, attentionTimer:null, taskWasWorking:false, lastCompletionKey:'', cwdRequests:new Map(), cwdRequestInFlight:false, approvalStateRequests:new Map(), approvalStateSynced:false, followOutput:true, approvalEnabled:kind === 'ssh' && approvalEnabled, approvalModelId:kind === 'ssh' ? String(options.approvalModelId || '') : '', approvalRememberAll, approvalStatus:'', approvalStatusTimer:null, approvalNotice:'', approvalStopReason:'', approvalStopReasonMessage:'' };
+    return { id:options.id || crypto.randomUUID(), serverId:server.id, name:String(options.name || server.name), initialCwd, currentDirectory:String(options.currentDirectory || initialCwd), kind, vnc:null, connected:false, ws:null, wsGeneration:0, reconnectBlocked:false, terminal:null, fit:null, unicode11:null, webgl:null, webglContextLossSub:null, webglContextLossCount:0, webglDisabled:false, resizeObserver:null, resizeFrame:null, sftp:false, upload:null, lastSeq:0, restoring:false, restoreGeneration:0, reconnectTimer:null, reconnectAttempt:0, manualClose:false, needsAttention:false, attentionTimer:null, taskWasWorking:false, lastCompletionKey:'', cwdRequests:new Map(), cwdRequestInFlight:false, approvalStateRequests:new Map(), approvalStateSynced:false, followOutput:true, approvalEnabled:kind === 'ssh' && approvalEnabled, approvalModelId:kind === 'ssh' ? String(options.approvalModelId || '') : '', approvalRememberAll, approvalStatus:'', approvalStatusTimer:null, approvalNotice:'', approvalStopReason:'', approvalStopReasonMessage:'' };
   }
   function persistSessions() {
     localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({ activeTab:state.activeTab, tabs:[...state.tabs.values()].map((tab) => ({ id:tab.id, serverId:tab.serverId, name:tab.name, kind:tab.kind === 'vnc' ? 'vnc' : 'ssh', initialCwd:tab.currentDirectory || tab.initialCwd || '', approvalEnabled:tab.approvalEnabled === true, approvalModelId:tab.approvalModelId || '', approvalRememberAll:tab.approvalRememberAll === true })) }));
@@ -526,7 +527,7 @@
     state.tabs.forEach((tab) => connectTab(tab));
     activateTab(state.activeTab); updateTabNames(); persistSessions();
   }
-  function clearClientSession() { state.csrfToken = ''; state.user = null; if (state.cwdPollTimer) clearInterval(state.cwdPollTimer); if (state.systemStatusTimer) clearInterval(state.systemStatusTimer); if (state.serverStatusTimer) clearInterval(state.serverStatusTimer); state.cwdPollTimer = null; state.systemStatusTimer = null; state.serverStatusTimer = null; state.systemStatus = null; state.serverStatuses.clear(); state.serverStatusRefreshing = false; state.takenOverTabs.clear(); document.querySelector('[data-takeover-dialog]')?.remove(); localStorage.removeItem(SESSION_STORAGE_KEY); localStorage.removeItem(LEGACY_SESSION_STORAGE_KEY); state.tabs.forEach((tab) => { tab.manualClose = true; if (tab.kind === 'vnc') disposeVnc(tab); tab.upload?.currentXhr?.abort(); if (tab.attentionTimer) clearTimeout(tab.attentionTimer); if (tab.approvalStatusTimer) clearTimeout(tab.approvalStatusTimer); resolveCwdRequests(tab); tab.ws?.close(); }); state.tabs.clear(); state.activeTab = null; renderLogin(); }
+  function clearClientSession() { state.csrfToken = ''; state.user = null; if (state.cwdPollTimer) clearInterval(state.cwdPollTimer); if (state.systemStatusTimer) clearInterval(state.systemStatusTimer); if (state.serverStatusTimer) clearInterval(state.serverStatusTimer); state.cwdPollTimer = null; state.systemStatusTimer = null; state.serverStatusTimer = null; state.systemStatus = null; state.serverStatuses.clear(); state.serverStatusRefreshing = false; state.takenOverTabs.clear(); document.querySelector('[data-takeover-dialog]')?.remove(); localStorage.removeItem(SESSION_STORAGE_KEY); localStorage.removeItem(LEGACY_SESSION_STORAGE_KEY); state.tabs.forEach((tab) => { tab.manualClose = true; if (tab.kind === 'vnc') disposeVnc(tab); else disposeTerminal(tab); tab.upload?.currentXhr?.abort(); if (tab.attentionTimer) clearTimeout(tab.attentionTimer); if (tab.approvalStatusTimer) clearTimeout(tab.approvalStatusTimer); resolveCwdRequests(tab); tab.ws?.close(); }); state.tabs.clear(); state.activeTab = null; renderLogin(); }
   async function logout() { try { if (state.csrfToken) await api('/api/auth/logout', { method:'POST', body:'{}' }); } catch { /* clear local state even if the session already expired */ } finally { clearClientSession(); } }
   function renderLogin() {
     app.innerHTML = `<div class="login-shell"><form class="login-card" id="login-form"><div class="brand">${brandMark()}<div><h1>NexTerm</h1><small>Web SSH workspace</small></div></div><div class="field"><label>用户名</label><input name="username" autocomplete="username" autofocus required /></div><div class="field"><label>密码</label><input name="password" type="password" autocomplete="current-password" required /></div><div class="field"><label>动态验证码 <small>已信任的设备可留空</small></label><input name="otp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="FreeOTP 生成的 6 位验证码" /></div><label class="remember-device"><input name="rememberDevice" type="checkbox" /><span><strong>记住此设备</strong><small>本次 MFA 验证成功后，30 天内登录无需再次输入动态验证码。</small></span></label><div class="error" id="login-error" role="alert" aria-live="polite"></div><button class="primary" type="submit">登录</button></form></div>`;
@@ -610,6 +611,89 @@
     const shell = $('.app-shell'); const sidebar = $('#sidebar'); if (!shell || !sidebar) return;
     if (innerWidth <= 760) { state.sidebarOpen = visible; sidebar.classList.toggle('open', visible); shell.classList.toggle('sidebar-open', visible); return; }
     state.sidebarCollapsed = !visible; localStorage.setItem(SIDEBAR_STORAGE_KEY, state.sidebarCollapsed ? '1' : '0'); shell.classList.toggle('sidebar-collapsed', state.sidebarCollapsed);
+  }
+  // Keep at most one active WebGL context across all open SSH tabs so multi-tab
+  // workspaces never exhaust browser WebGL limits. Inactive tabs release WebGL
+  // back to the lightweight DOM renderer, and any WebGL creation failure or
+  // context loss automatically falls back to DOM rendering.
+  const WEBGL_MAX_CONTEXT_LOSS = 3;
+  let webgl2SupportCache = null;
+  let webglGloballyUnavailable = false;
+  function supportsWebgl2() {
+    if (webgl2SupportCache !== null) return webgl2SupportCache;
+    if (typeof window === 'undefined' || !window.WebglAddon?.WebglAddon || typeof document === 'undefined') {
+      webgl2SupportCache = false;
+      return false;
+    }
+    try {
+      const probeCanvas = document.createElement('canvas');
+      const gl = probeCanvas?.getContext?.('webgl2');
+      if (!gl) { webgl2SupportCache = false; return false; }
+      try { gl.getExtension?.('WEBGL_lose_context')?.loseContext?.(); } catch { /* ignore */ }
+      webgl2SupportCache = true;
+      return true;
+    } catch {
+      webgl2SupportCache = false;
+      return false;
+    }
+  }
+  function clearTerminalTextureAtlas(tab) {
+    try {
+      if (tab?.webgl?.clearTextureAtlas) tab.webgl.clearTextureAtlas();
+      else tab?.terminal?.clearTextureAtlas?.();
+    } catch { /* ignore */ }
+  }
+  function detachTerminalWebgl(tab) {
+    if (!tab) return;
+    const sub = tab.webglContextLossSub;
+    tab.webglContextLossSub = null;
+    if (sub) { try { sub.dispose?.(); } catch { /* ignore */ } }
+    const addon = tab.webgl;
+    tab.webgl = null;
+    if (addon) { try { addon.dispose?.(); } catch { /* ignore */ } }
+  }
+  function attachTerminalWebgl(tab) {
+    if (!tab || tab.kind !== 'ssh' || !tab.terminal || !tab.terminal.element) return false;
+    if (tab.id !== state.activeTab || tab.view?.classList?.contains('hidden')) return false;
+    if (tab.webgl) return true;
+    if (webglGloballyUnavailable || tab.webglDisabled) return false;
+    if (!supportsWebgl2()) { webglGloballyUnavailable = true; return false; }
+    state.tabs.forEach((other) => { if (other !== tab && other.webgl) detachTerminalWebgl(other); });
+    try {
+      const addon = new window.WebglAddon.WebglAddon();
+      const lossSub = typeof addon.onContextLoss === 'function' ? addon.onContextLoss(() => {
+        if (tab.webgl !== addon) return;
+        tab.webglContextLossCount = Number(tab.webglContextLossCount || 0) + 1;
+        detachTerminalWebgl(tab);
+        if (tab.webglContextLossCount >= WEBGL_MAX_CONTEXT_LOSS) tab.webglDisabled = true;
+        try { tab.terminal?.refresh?.(0, Math.max(0, (tab.terminal.rows || 1) - 1)); } catch { /* ignore */ }
+      }) : null;
+      tab.terminal.loadAddon(addon);
+      tab.webgl = addon;
+      tab.webglContextLossSub = lossSub;
+      return true;
+    } catch {
+      tab.webgl = null;
+      tab.webglContextLossSub = null;
+      tab.webglDisabled = true;
+      return false;
+    }
+  }
+  function syncActiveTerminalRenderer(tab) {
+    state.tabs.forEach((other) => { if (other !== tab && other.webgl) detachTerminalWebgl(other); });
+    return tab ? attachTerminalWebgl(tab) : false;
+  }
+  function disposeTerminal(tab) {
+    if (!tab) return;
+    if (tab.resizeFrame) { cancelAnimationFrame(tab.resizeFrame); tab.resizeFrame = null; }
+    try { tab.resizeObserver?.disconnect?.(); } catch { /* ignore */ }
+    tab.resizeObserver = null;
+    detachTerminalWebgl(tab);
+    tab.unicode11 = null;
+    tab.fit = null;
+    const terminal = tab.terminal;
+    tab.terminal = null;
+    if (terminal) { try { terminal.dispose?.(); } catch { /* ignore */ } }
   }
   function fitTerminal(tab) {
     if (!tab?.terminal || tab.restoring) return;
@@ -961,11 +1045,15 @@
     updateAttentionTitle();
     persistSessions(); renderTabs();
     requestAnimationFrame(() => requestAnimationFrame(() => { revealActiveTab(); updateTabOverflowControls(); }));
-    [...state.tabs.values()].forEach((item) => { if (item.view) item.view.classList.toggle('hidden', item.id !== tabId); });
+    [...state.tabs.values()].forEach((item) => {
+      if (item.id !== tabId && item.webgl) detachTerminalWebgl(item);
+      if (item.view) item.view.classList.toggle('hidden', item.id !== tabId);
+    });
     // xterm measures its canvas from the visible DOM.  Two animation frames
     // avoid sending a transient 0x0/1x1 resize to full-screen programs.
     if (tab?.terminal) requestAnimationFrame(() => requestAnimationFrame(() => {
       if (state.activeTab !== tabId || !tab.view || tab.view.classList.contains('hidden')) return;
+      syncActiveTerminalRenderer(tab);
       // A forced pin here would erase the scroll position they left behind,
       // and a resize can clamp the viewport back to the bottom on its own.
       // Only re-assert the live tail while the reader is still following it.
@@ -1682,7 +1770,7 @@ async function clearTabApprovalHistory(tab) {
     // Best-effort; the tab may already be gone.
   }
 }
-function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; tab.manualClose = true; if (tab.kind === 'vnc') disposeVnc(tab); else void clearTabApprovalHistory(tab); tab.upload?.currentXhr?.abort(); if (tab.reconnectTimer) clearTimeout(tab.reconnectTimer); if (tab.attentionTimer) clearTimeout(tab.attentionTimer); if (tab.approvalStatusTimer) clearTimeout(tab.approvalStatusTimer); resolveCwdRequests(tab); tab.reconnectTimer = null; tab.attentionTimer = null; tab.approvalStatusTimer = null; if (tab.ws && tab.ws.readyState <= WebSocket.OPEN) { tab.ws.send(JSON.stringify({ type:'close' })); tab.ws.close(); } tab.view?.remove(); state.tabs.delete(tabId); state.takenOverTabs.delete(tabId); refreshSessionTakeoverDialog(); const next = state.tabs.keys().next().value; state.activeTab = next || null; persistSessions(); renderTabs(); if (next) activateTab(next); else $('#content').innerHTML = '<div class="welcome"><div class="welcome-card"><h2>选择服务器开始</h2><p>你的会话会显示在这里。</p></div></div>'; renderServers(); }
+function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; tab.manualClose = true; if (tab.kind === 'vnc') disposeVnc(tab); else { void clearTabApprovalHistory(tab); disposeTerminal(tab); } tab.upload?.currentXhr?.abort(); if (tab.reconnectTimer) clearTimeout(tab.reconnectTimer); if (tab.attentionTimer) clearTimeout(tab.attentionTimer); if (tab.approvalStatusTimer) clearTimeout(tab.approvalStatusTimer); resolveCwdRequests(tab); tab.reconnectTimer = null; tab.attentionTimer = null; tab.approvalStatusTimer = null; if (tab.ws && tab.ws.readyState <= WebSocket.OPEN) { tab.ws.send(JSON.stringify({ type:'close' })); tab.ws.close(); } tab.view?.remove(); state.tabs.delete(tabId); state.takenOverTabs.delete(tabId); refreshSessionTakeoverDialog(); const next = state.tabs.keys().next().value; state.activeTab = next || null; persistSessions(); renderTabs(); if (next) activateTab(next); else $('#content').innerHTML = '<div class="welcome"><div class="welcome-card"><h2>选择服务器开始</h2><p>你的会话会显示在这里。</p></div></div>'; renderServers(); }
   function restoreTerminalSnapshot(tab, message, isCurrentSocket) {
     const terminal = tab.terminal; if (!terminal) return;
     const generation = tab.restoreGeneration = (tab.restoreGeneration || 0) + 1;
@@ -1988,8 +2076,17 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
     $('#content').appendChild(view);
     tab.view = view;
     const terminalElement = $('.terminal', view);
-    tab.terminal = window.Terminal ? new window.Terminal({ cursorBlink:true, scrollback:10000, fontSize:Math.max(11, Math.min(24, Number(state.user?.preferences?.terminalFontSize) || 13)), fontFamily:'"SFMono-Regular",Consolas,"Liberation Mono","Noto Sans Mono CJK SC",monospace', rescaleOverlappingGlyphs:true, rightClickSelectsWord:false, theme:{ background:'#0b1119', foreground:'#d8e4f0', cursor:'#66e3b4', selectionBackground:'#27536a' }, convertEol:true }) : null;
+    tab.terminal = window.Terminal ? new window.Terminal({ cursorBlink:true, scrollback:10000, allowProposedApi:true, customGlyphs:true, fontSize:Math.max(11, Math.min(24, Number(state.user?.preferences?.terminalFontSize) || 13)), fontFamily:'"SFMono-Regular",Consolas,"Liberation Mono","Noto Sans Mono CJK SC",monospace', rescaleOverlappingGlyphs:true, rightClickSelectsWord:false, theme:{ background:'#0b1119', foreground:'#d8e4f0', cursor:'#66e3b4', selectionBackground:'#27536a' }, convertEol:true }) : null;
     if (tab.terminal) {
+      if (window.Unicode11Addon?.Unicode11Addon) {
+        try {
+          tab.unicode11 = new window.Unicode11Addon.Unicode11Addon();
+          tab.terminal.loadAddon(tab.unicode11);
+          tab.terminal.unicode.activeVersion = '11';
+        } catch {
+          tab.unicode11 = null;
+        }
+      }
       tab.fit = window.FitAddon ? new window.FitAddon.FitAddon() : null;
       tab.fit && tab.terminal.loadAddon(tab.fit);
       tab.terminal.open(terminalElement);
@@ -2011,7 +2108,7 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
         }
         return true;
       });
-      if (tab.id === state.activeTab) requestAnimationFrame(() => requestAnimationFrame(() => { if (!view.classList.contains('hidden')) { fitTerminal(tab); sendResize(tab); scrollTerminalToBottom(tab, true); } }));
+      if (tab.id === state.activeTab) requestAnimationFrame(() => requestAnimationFrame(() => { if (!view.classList.contains('hidden')) { syncActiveTerminalRenderer(tab); fitTerminal(tab); sendResize(tab); scrollTerminalToBottom(tab, true); } }));
       tab.terminal.onData((data) => { if (tab.restoring) return; tab.followOutput = true; if (tab.ws?.readyState === WebSocket.OPEN) tab.ws.send(JSON.stringify({ type:'input', data:btoa(unescape(encodeURIComponent(data))) })); if (!terminalAtBottom(tab)) requestAnimationFrame(() => { if (tab.followOutput !== false && !terminalUserScrolling(tab)) { tab.terminal?.scrollToBottom?.(); tab.terminal?.refresh(0, Math.max(0, tab.terminal.rows - 1)); } }); });
 
       // Scrolling the scrollback has to win against the live tail, otherwise the
@@ -2265,7 +2362,8 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
       const resizeObserver = new ResizeObserver(() => { if (tab.id !== state.activeTab || view.classList.contains('hidden') || !terminalElement.offsetWidth || !terminalElement.offsetHeight) return; scheduleTerminalFit(tab); });
       resizeObserver.observe(terminalElement);
       terminalElement.parentElement && resizeObserver.observe(terminalElement.parentElement);
-      if (document.fonts?.ready) document.fonts.ready.then(() => { if (tab.id === state.activeTab) scheduleTerminalFit(tab); });
+      tab.resizeObserver = resizeObserver;
+      if (document.fonts?.ready) document.fonts.ready.then(() => { if (tab.id === state.activeTab) { clearTerminalTextureAtlas(tab); scheduleTerminalFit(tab); } });
     }
     view.querySelectorAll('[data-key]').forEach((button) => button.onclick = () => { if (tab.restoring) return; const value = button.dataset.key; tab.terminal?.focus(); if (tab.ws?.readyState === WebSocket.OPEN) tab.ws.send(JSON.stringify({ type:'input', data:btoa(unescape(encodeURIComponent(value))) })); });
     const toggleSftp = async (open = !tab.sftp) => {
@@ -3078,7 +3176,23 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
   }
   setInterval(() => { if (!faviconBusy || document.hidden) return; faviconPhase = (faviconPhase + 1) % 12; const counts = currentRunningCounts(); if (!counts.working) { renderRunningFavicon(0, counts.waiting); return; } paintRunningFavicon(counts.working, 0, faviconPhase); }, 300);
   paintRunningFavicon(0, 0, 0);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { updateAttentionTitle(); resumeSessions(); } });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      updateAttentionTitle();
+      resumeSessions();
+      const active = state.activeTab ? state.tabs.get(state.activeTab) : null;
+      if (active?.kind === 'ssh' && active.terminal && !active.webgl && !active.webglDisabled) {
+        requestAnimationFrame(() => {
+          if (state.activeTab !== active.id || document.hidden || active.view?.classList?.contains('hidden')) return;
+          if (syncActiveTerminalRenderer(active)) {
+            fitTerminal(active);
+            sendResize(active);
+            active.terminal.refresh(0, Math.max(0, active.terminal.rows - 1));
+          }
+        });
+      }
+    }
+  });
   window.addEventListener('focus', resumeSessions);
   window.addEventListener('online', () => { showOnlineToast(); resumeSessions(); });
   window.addEventListener('offline', () => { showOfflineToast(); });

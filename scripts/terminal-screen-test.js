@@ -709,3 +709,162 @@ test('frontend requestApprovalState and handleApprovalMessage never overwrite ws
   assert.equal(tab.approvalRememberAll, true);
   assert.equal(tab.approvalStopReason, '');
 });
+
+test('headless TerminalScreen activates Unicode 11 and preserves box/block glyphs across snapshot', async (t) => {
+  const { Unicode11Addon } = require('@xterm/addon-unicode11');
+  const source = screen(t, 80, 24);
+  assert.equal(source.terminal.unicode.activeVersion, '11');
+
+  const destination = terminal(t, 80, 24);
+  destination.loadAddon(new Unicode11Addon());
+  destination.unicode.activeVersion = '11';
+
+  const pixelArt = [
+    '╭─ Antigravity CLI ────────╮',
+    '│ ▛▀▜ ▄▀▄ ▛▀▘  🚀 终端对齐 │',
+    '│ ▙▄▟ █▄█ ▙▄▖  ✅ Unicode11│',
+    '╰──────────────────────────╯'
+  ].join('\r\n');
+  feed(source, pixelArt);
+  const frame = await snapshot(source);
+  await restore(destination, frame);
+  assert.deepEqual(content(destination), content(source.terminal));
+  // Emoji 🚀 (U+1F680) must occupy 2 columns under Unicode 11
+  const row1 = destination.buffer.active.getLine(1);
+  const rocketX = row1.translateToString(true).indexOf('🚀');
+  assert.ok(rocketX >= 0);
+  // Count columns up to rocket via cell inspection
+  let rocketCol = -1;
+  for (let c = 0; c < destination.cols; c += 1) {
+    if (row1.getCell(c)?.getChars() === '🚀') { rocketCol = c; break; }
+  }
+  assert.ok(rocketCol >= 0);
+  assert.equal(row1.getCell(rocketCol).getWidth(), 2);
+});
+
+test('frontend WebGL renderer attaches only to active tab, handles context loss fallback, and disposes cleanly', () => {
+  const appSourceText = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  const indexHtml = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
+  assert.match(indexHtml, /\/vendor\/addon-webgl\.js/, 'index.html must load addon-webgl.js');
+  assert.match(indexHtml, /\/vendor\/addon-unicode11\.js/, 'index.html must load addon-unicode11.js');
+  assert.match(appSourceText, /allowProposedApi:\s*true/, 'Terminal must enable allowProposedApi for Unicode11');
+  assert.match(appSourceText, /customGlyphs:\s*true/, 'Terminal must enable customGlyphs for crisp box/block glyphs');
+
+  const slice = appSourceText.slice(
+    appSourceText.indexOf('  const WEBGL_MAX_CONTEXT_LOSS = 3;'),
+    appSourceText.indexOf('  function fitTerminal(')
+  );
+
+  const events = [];
+  let failNextConstruct = false;
+  let webgl2Available = true;
+  class FakeWebglAddon {
+    constructor() {
+      if (failNextConstruct) throw new Error('WebGL2 disabled');
+      this.id = events.length + 1;
+      this._lossHandlers = [];
+      this.disposed = false;
+      this.atlasCleared = 0;
+    }
+    onContextLoss(fn) {
+      this._lossHandlers.push(fn);
+      return { dispose: () => { events.push(`unsub:${this.id}`); } };
+    }
+    triggerContextLoss() {
+      for (const fn of [...this._lossHandlers]) fn();
+    }
+    clearTextureAtlas() { this.atlasCleared += 1; }
+    dispose() { this.disposed = true; events.push(`webgl-dispose:${this.id}`); }
+  }
+
+  const makeTab = (id, hidden = false) => ({
+    id,
+    kind: 'ssh',
+    view: { classList: { contains: (cls) => cls === 'hidden' && hidden } },
+    terminal: {
+      element: {},
+      rows: 24,
+      loaded: [],
+      refreshed: 0,
+      disposed: false,
+      loadAddon(addon) { this.loaded.push(addon); },
+      refresh() { this.refreshed += 1; },
+      dispose() { this.disposed = true; events.push(`term-dispose:${id}`); }
+    },
+    webgl: null,
+    webglContextLossSub: null,
+    webglContextLossCount: 0,
+    webglDisabled: false,
+    resizeFrame: null,
+    resizeObserver: { disconnect() { events.push(`ro-disconnect:${id}`); } }
+  });
+
+  const tab1 = makeTab('t1', false);
+  const tab2 = makeTab('t2', true);
+  const state = { activeTab: 't1', tabs: new Map([['t1', tab1], ['t2', tab2]]) };
+
+  const context = vm.createContext({
+    state,
+    cancelAnimationFrame: () => {},
+    window: { WebglAddon: { WebglAddon: FakeWebglAddon } },
+    document: {
+      createElement: () => ({
+        getContext: (kind) => (kind === 'webgl2' && webgl2Available
+          ? { getExtension: () => ({ loseContext: () => events.push('probe-lose') }) }
+          : null)
+      })
+    }
+  });
+  vm.runInContext(slice, context);
+
+  // 1) Active visible tab attaches WebGL; inactive hidden tab does not
+  assert.equal(context.syncActiveTerminalRenderer(tab1), true);
+  assert.ok(tab1.webgl instanceof FakeWebglAddon);
+  assert.equal(context.attachTerminalWebgl(tab2), false);
+  assert.equal(tab2.webgl, null);
+
+  // 2) Switching active tab releases previous tab WebGL before attaching new tab
+  state.activeTab = 't2';
+  tab1.view.classList.contains = (cls) => cls === 'hidden';
+  tab2.view.classList.contains = () => false;
+  assert.equal(context.syncActiveTerminalRenderer(tab2), true);
+  assert.equal(tab1.webgl, null, 'inactive tab WebGL must be detached');
+  assert.ok(tab2.webgl instanceof FakeWebglAddon, 'new active tab WebGL must be attached');
+
+  // 3) Context loss triggers immediate fallback to DOM and disables after WEBGL_MAX_CONTEXT_LOSS
+  for (let i = 1; i <= 3; i += 1) {
+    const current = tab2.webgl;
+    assert.ok(current);
+    current.triggerContextLoss();
+    assert.equal(tab2.webgl, null, `context loss #${i} must detach WebGL`);
+    assert.equal(tab2.terminal.refreshed, i);
+    if (i < 3) {
+      assert.equal(tab2.webglDisabled, false);
+      assert.equal(context.attachTerminalWebgl(tab2), true);
+    } else {
+      assert.equal(tab2.webglDisabled, true);
+      assert.equal(context.attachTerminalWebgl(tab2), false, 'permanently falls back to DOM after repeated losses');
+    }
+  }
+
+  // 4) Construction failure falls back to DOM without throwing
+  state.activeTab = 't1';
+  tab1.view.classList.contains = () => false;
+  failNextConstruct = true;
+  assert.equal(context.attachTerminalWebgl(tab1), false);
+  assert.equal(tab1.webgl, null);
+  assert.equal(tab1.webglDisabled, true);
+
+  // 5) disposeTerminal cleans ResizeObserver, WebGL addon, and Terminal in order
+  failNextConstruct = false;
+  tab1.webglDisabled = false;
+  assert.equal(context.attachTerminalWebgl(tab1), true);
+  const beforeLen = events.length;
+  context.disposeTerminal(tab1);
+  const cleanupSeq = events.slice(beforeLen);
+  assert.equal(cleanupSeq[0], 'ro-disconnect:t1');
+  assert.ok(cleanupSeq.some((e) => e.startsWith('webgl-dispose:')));
+  assert.equal(cleanupSeq[cleanupSeq.length - 1], 'term-dispose:t1');
+  assert.equal(tab1.terminal, null);
+  assert.equal(tab1.webgl, null);
+});
