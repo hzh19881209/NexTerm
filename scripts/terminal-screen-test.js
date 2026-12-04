@@ -11,7 +11,7 @@ const write = (terminal, data) => new Promise((resolve) => terminal.write(data, 
 const snapshot = (screen) => new Promise((resolve) => screen.snapshot(resolve));
 const feed = (screen, data) => screen.write(Buffer.from(data), () => {});
 function terminal(t, cols = 80, rows = 24) {
-  const value = new Terminal({ cols, rows, scrollback:SCROLLBACK, convertEol:true, allowProposedApi:true });
+  const value = new Terminal({ cols, rows, scrollback:SCROLLBACK, convertEol:false, allowProposedApi:true });
   t.after(() => value.dispose()); return value;
 }
 function screen(t, cols = 80, rows = 24) {
@@ -867,4 +867,41 @@ test('frontend WebGL renderer attaches only to active tab, handles context loss 
   assert.equal(cleanupSeq[cleanupSeq.length - 1], 'term-dispose:t1');
   assert.equal(tab1.terminal, null);
   assert.equal(tab1.webgl, null);
+});
+
+test('raw-mode bare LF + CSI D cursor positioning (Antigravity CLI pixel logo) stays aligned when convertEol is false', async (t) => {
+  const appSourceText = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  const screenSourceText = fs.readFileSync(path.join(__dirname, '../lib/terminal-screen.js'), 'utf8');
+  assert.doesNotMatch(appSourceText, /convertEol:\s*true/, 'browser terminals must not enable convertEol on PTY streams');
+  assert.doesNotMatch(screenSourceText, /convertEol:\s*true/, 'headless screen must not enable convertEol on PTY streams');
+
+  const { Unicode11Addon } = require('@xterm/addon-unicode11');
+  const source = screen(t, 80, 12);
+  const destination = terminal(t, 80, 12);
+  destination.loadAddon(new Unicode11Addon());
+  destination.unicode.activeVersion = '11';
+
+  // Exact ANSI pattern emitted by Antigravity CLI (agy): bare LF preserves column, then CSI Ps D shifts left
+  const agyBanner = [
+    '\r\x1b[J\n',
+    '\x1b[6C\x1b[38;5;179m▄\x1b[38;5;208;48;5;208m▀\x1b[38;5;203;48;5;209m▀\x1b[49m▄\x1b[m        \x1b[94;1mAntigravity CLI 1.5.24\x1b[m',
+    '\n\x1b[35D\x1b[38;5;149;48;5;113m▀\x1b[38;5;143;48;5;107m▀\x1b[38;5;173;48;5;173m▀\x1b[38;5;209;48;5;209m▀\x1b[38;5;203;48;5;167m▀▀\x1b[m       \x1b[90muser@example.com\x1b[m',
+    '\n\x1b[30D\x1b[38;5;107;48;5;113m▀\x1b[38;5;71;48;5;72m▀\x1b[38;5;72;48;5;68m▀\x1b[38;5;67;49m▀\x1b[38;5;103m▀\x1b[38;5;98;48;5;68m▀\x1b[38;5;97;48;5;62m▀\x1b[38;5;132;48;5;97m▀\x1b[m      \x1b[90m/data/NexTerm\x1b[m\r\n',
+    '   \x1b[38;5;78m▄\x1b[48;5;74m▀\x1b[38;5;73m▀\x1b[m    \x1b[38;5;68;48;5;69m▀▀\x1b[49m▄\x1b[m\r\n',
+    '  \x1b[38;5;75m▄\x1b[38;5;79;48;5;75m▀\x1b[38;5;75;49m▀\x1b[m      \x1b[38;5;69m▀\x1b[48;5;69m▀\x1b[49m▄\x1b[m\r\n'
+  ].join('');
+
+  feed(source, agyBanner);
+  const frame = await snapshot(source);
+  await restore(destination, frame);
+  const lines = content(destination);
+  assert.equal(lines[1], '      ▄▀▀▄        Antigravity CLI 1.5.24');
+  assert.equal(lines[2], '     ▀▀▀▀▀▀       user@example.com');
+  assert.equal(lines[3], '    ▀▀▀▀▀▀▀▀      /data/NexTerm');
+  assert.equal(lines[4], '   ▄▀▀    ▀▀▄');
+  assert.equal(lines[5], '  ▄▀▀      ▀▀▄');
+  // Right-side metadata columns must all start at col 18
+  assert.equal(lines[1].indexOf('Antigravity'), 18);
+  assert.equal(lines[2].indexOf('user@example.com'), 18);
+  assert.equal(lines[3].indexOf('/data/NexTerm'), 18);
 });

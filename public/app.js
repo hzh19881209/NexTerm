@@ -2076,7 +2076,7 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
     $('#content').appendChild(view);
     tab.view = view;
     const terminalElement = $('.terminal', view);
-    tab.terminal = window.Terminal ? new window.Terminal({ cursorBlink:true, scrollback:10000, allowProposedApi:true, customGlyphs:true, fontSize:Math.max(11, Math.min(24, Number(state.user?.preferences?.terminalFontSize) || 13)), fontFamily:'"SFMono-Regular",Consolas,"Liberation Mono","Noto Sans Mono CJK SC",monospace', rescaleOverlappingGlyphs:true, rightClickSelectsWord:false, theme:{ background:'#0b1119', foreground:'#d8e4f0', cursor:'#66e3b4', selectionBackground:'#27536a' }, convertEol:true }) : null;
+    tab.terminal = window.Terminal ? new window.Terminal({ cursorBlink:true, scrollback:10000, allowProposedApi:true, customGlyphs:true, fontSize:Math.max(11, Math.min(24, Number(state.user?.preferences?.terminalFontSize) || 13)), fontFamily:'"SFMono-Regular",Consolas,"Liberation Mono","Noto Sans Mono CJK SC",monospace', rescaleOverlappingGlyphs:true, rightClickSelectsWord:false, theme:{ background:'#0b1119', foreground:'#d8e4f0', cursor:'#66e3b4', selectionBackground:'#27536a' }, convertEol:false }) : null;
     if (tab.terminal) {
       if (window.Unicode11Addon?.Unicode11Addon) {
         try {
@@ -2201,7 +2201,7 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
         const mainBaseYNow = Number(tab.terminal?.buffer?.active?.baseY || 0);
         if (mainBaseYNow > codexReplay.mainBaseYAtStart + 4) { codexReplayClearMirror(); return; }
         const cols = Math.max(8, Number(tab.terminal?.cols || 80));
-        const mirror = new window.Terminal({ disableStdin:true, cursorBlink:false, convertEol:true, allowProposedApi:true, cols, rows:24, scrollback:20000, fontSize:13, theme:{ background:'#0b1119', foreground:'#d8e4f0' } });
+        const mirror = new window.Terminal({ disableStdin:true, cursorBlink:false, convertEol:false, allowProposedApi:true, cols, rows:24, scrollback:20000, fontSize:13, theme:{ background:'#0b1119', foreground:'#d8e4f0' } });
         const host = document.createElement('div');
         host.style.cssText = 'position:absolute;left:-100000px;top:0;width:' + cols * 8 + 'px;height:408px;pointer-events:none;';
         document.body.appendChild(host);
