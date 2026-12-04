@@ -181,8 +181,6 @@ button { border: 0; cursor: pointer; color: inherit; }
 .approval-badge { cursor:pointer; }
 .approval-badge.danger { animation:approval-danger-pulse 1.6s ease-in-out infinite; }
 @keyframes approval-danger-pulse { 0%,100% { box-shadow:0 0 0 0 rgb(255 126 136 / 0); } 50% { box-shadow:0 0 0 3px rgb(255 126 136 / .18); } }
-.approval-history-link { border:1px solid var(--line); background:var(--panel-2); color:var(--muted); border-radius:999px; padding:4px 9px; font-size:11px; cursor:pointer; }
-.approval-history-link.danger { border-color:rgb(255 126 136 / .42); background:rgb(255 126 136 / .1); color:#ffb3ba; }
 .approval-model-option { display:block; width:100%; text-align:left; margin:6px 0; padding:10px 12px; border:1px solid var(--line); background:var(--panel-2); color:var(--text); border-radius:10px; cursor:pointer; transition:border-color .15s, background .15s; }
 .approval-model-option:hover:not(:disabled) { border-color:rgb(83 183 255 / .55); background:rgb(83 183 255 / .08); }
 .approval-model-option strong { display:block; font-size:13px; }

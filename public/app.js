@@ -1017,19 +1017,9 @@
       badge.textContent = label;
       badge.classList.toggle('working', Boolean(tab.approvalStatus) && tab.approvalTone === 'info');
       badge.classList.toggle('danger', tab.approvalTone === 'error');
-      const historyLink = tab.view ? $('.approval-history-link[data-approval-history]', tab.view) : null;
-      if (historyLink && historyLink !== badge) {
-        historyLink.classList.toggle('hidden', !label);
-        historyLink.classList.toggle('danger', tab.approvalTone === 'error');
-        historyLink.title = tab.approvalTone === 'error' ? '高危提示等待处理 · 点击查看审批记录' : '查看自动审批记录';
-      }
       const modelHint = tabApprovalModelHint(tab);
-      badge.title = modelHint ? `${label} · ${modelHint}` : (label || '');
-      if (historyLink && historyLink !== badge) {
-        historyLink.title = modelHint
-          ? `${historyLink.title} · ${modelHint}`
-          : historyLink.title;
-      }
+      const actionHint = tab.approvalTone === 'error' ? '高危提示等待处理 · 点击查看审批记录' : '点击查看审批记录';
+      badge.title = label ? [label, modelHint, actionHint].filter(Boolean).join(' · ') : '';
     });
   }
   function sendApprovalControl(tab, action, extra = {}) {
@@ -1994,7 +1984,7 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
   function createTabView(tab) {
     const server = state.servers.find((item) => item.id === tab.serverId);
     if (tab.kind === 'vnc') return createVncTabView(tab, server);
-    const view = document.createElement('div'); view.className = tab.id === state.activeTab ? 'session' : 'session hidden'; view.dataset.sessionId = tab.id; view.innerHTML = `<div class="terminal-wrap"><div class="terminal"></div></div><div class="keybar"><button data-key="\u001b">ESC</button><button data-key="\t">TAB</button><button data-key="\u0003">CTRL+C</button><button data-key="\u0004">CTRL+D</button><button data-key="\u0009">⇥</button><button data-key="\u001b[A">↑</button><button data-key="\u001b[B">↓</button><button data-key="\u001b[D">←</button><button data-key="\u001b[C">→</button></div><div class="session-bar"><span>${escapeHtml(server.host)} · ${escapeHtml(server.username)}</span><span class="approval-badge hidden" role="button" tabindex="0" data-approval-history title="点击查看自动审批记录" aria-label="查看自动审批记录"></span><button class="approval-history-link hidden" data-approval-history title="查看自动审批记录（点击展开）" aria-label="查看自动审批记录">记录</button><span class="grow"></span><button class="ghost-btn session-action" data-sftp title="打开 SFTP 文件管理">${ICONS.sftp}<span>SFTP</span></button><button class="ghost-btn session-action" data-reconnect title="重新连接 SSH 会话">${ICONS.reconnect}<span>重新连接</span></button></div><div class="sftp-panel hidden"><div class="sftp-toolbar"><button class="ghost-btn" data-up>←</button><input class="path-input" value="/" /><button class="ghost-btn" data-refresh>刷新</button><button class="ghost-btn" data-mkdir>新建目录</button><label class="ghost-btn" style="cursor:pointer">上传<input type="file" data-upload multiple hidden /></label><label class="ghost-btn" style="cursor:pointer">上传文件夹<input type="file" data-upload-directory webkitdirectory directory multiple hidden /></label><button class="ghost-btn" type="button" data-sftp-close title="关闭文件面板">关闭</button></div><div class="upload-status hidden" data-upload-status role="status" aria-live="polite"><div class="upload-meta"><span data-upload-label>准备上传</span><span class="upload-percent" data-upload-percent>0%</span><button class="secondary danger" type="button" data-upload-cancel>取消上传</button></div><progress data-upload-progress max="100" value="0"></progress><div class="upload-detail" data-upload-detail></div></div><div class="file-list"><div class="file-row head"><span>名称</span><span>大小</span><span>修改时间</span><span></span></div><div data-files></div></div></div>`;
+    const view = document.createElement('div'); view.className = tab.id === state.activeTab ? 'session' : 'session hidden'; view.dataset.sessionId = tab.id; view.innerHTML = `<div class="terminal-wrap"><div class="terminal"></div></div><div class="keybar"><button data-key="\u001b">ESC</button><button data-key="\t">TAB</button><button data-key="\u0003">CTRL+C</button><button data-key="\u0004">CTRL+D</button><button data-key="\u0009">⇥</button><button data-key="\u001b[A">↑</button><button data-key="\u001b[B">↓</button><button data-key="\u001b[D">←</button><button data-key="\u001b[C">→</button></div><div class="session-bar"><span>${escapeHtml(server.host)} · ${escapeHtml(server.username)}</span><span class="approval-badge hidden" role="button" tabindex="0" data-approval-history title="点击查看自动审批记录" aria-label="查看自动审批记录"></span><span class="grow"></span><button class="ghost-btn session-action" data-sftp title="打开 SFTP 文件管理">${ICONS.sftp}<span>SFTP</span></button><button class="ghost-btn session-action" data-reconnect title="重新连接 SSH 会话">${ICONS.reconnect}<span>重新连接</span></button></div><div class="sftp-panel hidden"><div class="sftp-toolbar"><button class="ghost-btn" data-up>←</button><input class="path-input" value="/" /><button class="ghost-btn" data-refresh>刷新</button><button class="ghost-btn" data-mkdir>新建目录</button><label class="ghost-btn" style="cursor:pointer">上传<input type="file" data-upload multiple hidden /></label><label class="ghost-btn" style="cursor:pointer">上传文件夹<input type="file" data-upload-directory webkitdirectory directory multiple hidden /></label><button class="ghost-btn" type="button" data-sftp-close title="关闭文件面板">关闭</button></div><div class="upload-status hidden" data-upload-status role="status" aria-live="polite"><div class="upload-meta"><span data-upload-label>准备上传</span><span class="upload-percent" data-upload-percent>0%</span><button class="secondary danger" type="button" data-upload-cancel>取消上传</button></div><progress data-upload-progress max="100" value="0"></progress><div class="upload-detail" data-upload-detail></div></div><div class="file-list"><div class="file-row head"><span>名称</span><span>大小</span><span>修改时间</span><span></span></div><div data-files></div></div></div>`;
     $('#content').appendChild(view);
     tab.view = view;
     const terminalElement = $('.terminal', view);

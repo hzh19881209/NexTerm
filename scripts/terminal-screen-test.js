@@ -383,6 +383,95 @@ test('Google Antigravity CLI "Run this command?" 4-option prompt (Yes, run comma
   assert.equal(approvalPrompt.planApprovalKeys(wrappedState, 'deny').keys, '\u001b[B\u001b[B\u001b[B\r');
 });
 
+test('Google Antigravity CLI "Accept this file edit?" and diverse agy approval variants', () => {
+  // 1) Exact user-reported file edit prompt with titled diff box above it
+  const editBoxScreen = [
+    'Previous output: rm -rf /etc/important',
+    '',
+    '╭─ Edit public/app.js ────────────────────────╮',
+    '│  10  const oldVal = 1;                      │',
+    '│ -11  const mode = "a";                      │',
+    '│ +11  const mode = "b";                      │',
+    '╰─────────────────────────────────────────────╯',
+    'Accept this file edit?',
+    '> 1. Yes, accept this change',
+    '  2. No, reject this change'
+  ].join('\n');
+  const editState = approvalPrompt.analyzeApprovalScreen(editBoxScreen);
+  assert.equal(editState.inputRequired, true);
+  assert.equal(editState.cli, 'antigravity');
+  assert.equal(editState.layout, 'vertical_numbered');
+  assert.equal(editState.focusedIndex, 0);
+  assert.equal(editState.options.length, 2);
+  assert.equal(editState.options[0].kind, 'approve_once');
+  assert.equal(editState.options[1].kind, 'deny');
+  assert.match(editState.block, /Edit public\/app\.js/, 'titled diff box directly above must be captured');
+  assert.match(editState.block, /Accept this file edit\?/);
+  assert.ok(!editState.block.includes('/etc/important'), 'unrelated older output must stay isolated');
+  assert.equal(approvalPrompt.planApprovalKeys(editState, 'approve_once').keys, '\r');
+  const fallbackAlways = approvalPrompt.planApprovalKeys(editState, 'approve_always');
+  assert.equal(fallbackAlways.ok, true);
+  assert.equal(fallbackAlways.effectiveChoice, 'approve_once');
+  assert.equal(fallbackAlways.keys, '\r');
+  assert.equal(approvalPrompt.planApprovalKeys(editState, 'deny').keys, '\u001b[B\r');
+
+  // 2) Bare file edit prompt without box, plus plain diff lines above
+  const bareEditScreen = [
+    'Edit: src/main.ts',
+    '- const a = 1;',
+    '+ const a = 2;',
+    'Accept this file edit?',
+    '> 1. Yes, accept this change',
+    '  2. No, reject this change'
+  ].join('\n');
+  const bareState = approvalPrompt.analyzeApprovalScreen(bareEditScreen);
+  assert.equal(bareState.inputRequired, true);
+  assert.equal(bareState.cli, 'antigravity');
+  assert.match(bareState.block, /Edit: src\/main\.ts/);
+  assert.match(bareState.block, /\+ const a = 2;/);
+  assert.equal(approvalPrompt.planApprovalKeys(bareState, 'approve_once').keys, '\r');
+
+  // 3) 4-option menu with auto-accept & intermediate non-yes/no option preserves exact arrow offsets
+  const fourOptEdit = [
+    'Accept this file edit?',
+    '> 1. Yes, accept this change',
+    '  2. Yes, auto-accept file edits for this session',
+    '  3. Edit in external editor',
+    '  4. No, reject this change'
+  ].join('\n');
+  const fourState = approvalPrompt.analyzeApprovalScreen(fourOptEdit);
+  assert.equal(fourState.inputRequired, true);
+  assert.equal(fourState.cli, 'antigravity');
+  assert.equal(fourState.options.length, 4);
+  assert.equal(fourState.options[1].kind, 'approve_always');
+  assert.equal(fourState.options[2].kind, 'other');
+  assert.equal(fourState.options[3].kind, 'deny');
+  assert.equal(approvalPrompt.planApprovalKeys(fourState, 'approve_always').keys, '\u001b[B\r');
+  assert.equal(approvalPrompt.planApprovalKeys(fourState, 'deny').keys, '\u001b[B\u001b[B\u001b[B\r');
+
+  // 4) Unseen prompt title directly under a preview box with generic focused Yes/No menu
+  const genericAgy = [
+    '╭─ MCP Tool: github.create_issue ─────────────╮',
+    '│ title: "Fix bug"                            │',
+    '╰─────────────────────────────────────────────╯',
+    'Proceed with external MCP call?',
+    '> 1. Yes',
+    '  2. No'
+  ].join('\n');
+  const genericState = approvalPrompt.analyzeApprovalScreen(genericAgy);
+  assert.equal(genericState.inputRequired, true);
+  assert.equal(genericState.cli, 'antigravity');
+  assert.match(genericState.block, /github\.create_issue/);
+  assert.match(genericState.block, /Proceed with external MCP call\?/);
+  assert.equal(approvalPrompt.planApprovalKeys(genericState, 'approve_once').keys, '\r');
+  assert.equal(approvalPrompt.planApprovalKeys(genericState, 'deny').keys, '\u001b[B\r');
+
+  // 5) Session bar no longer renders the duplicate "记录" button alongside the approval badge
+  const appSourceText = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  assert.doesNotMatch(appSourceText, /approval-history-link/, 'duplicate 记录 button must be removed');
+  assert.match(appSourceText, /class="approval-badge hidden"[^>]*data-approval-history/, 'approval badge keeps history click trigger');
+});
+
 test('OpenCode CLI left-rail horizontal bar, legacy single-key bar, Confirm always allow, spinner & staleness filtering', () => {
   // 1) Left-rail horizontal button bar
   const railScreen = [
