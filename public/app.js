@@ -919,7 +919,7 @@
       const clickedTab = state.tabs.get(node.dataset.tab);
       if (handle?.dataset.approvalToggle) {
         event.preventDefault();
-        if (clickedTab && clickedTab.id === state.activeTab && !clickedTab.approvalEnabled && clickedTab.approvalStopReason) { openApprovalHistoryModal(); return; }
+        if (clickedTab && clickedTab.id === state.activeTab && !clickedTab.approvalEnabled && clickedTab.approvalStopReason) { openApprovalHistoryModal(clickedTab); return; }
         toggleTabApproval(clickedTab); return;
       }
       activateTab(node.dataset.tab);
@@ -976,9 +976,10 @@
   }
   function defaultApprovalModelId() {
     const models = state.user?.approvalModels || [];
-    return state.user?.preferences?.approvalDefaultModelId && models.some((item) => item.id === state.user.preferences.approvalDefaultModelId)
-      ? state.user.preferences.approvalDefaultModelId
-      : (models.find((item) => item.enabled !== false)?.id || models[0]?.id || '');
+    const preferredId = state.user?.preferences?.approvalDefaultModelId || '';
+    const preferred = preferredId ? models.find((item) => item.id === preferredId && item.enabled !== false) : null;
+    if (preferred) return preferred.id;
+    return models.find((item) => item.enabled !== false)?.id || '';
   }
   function approvalModelLabel(modelId) {
     const model = (state.user?.approvalModels || []).find((item) => item.id === modelId);
@@ -986,7 +987,6 @@
   }
   function tabApprovalModelHint(tab) {
     if (!tab || tab.kind !== 'ssh' || !tab.approvalEnabled) return '';
-    const models = state.user?.approvalModels || [];
     if (tab.approvalModelId) {
       const label = approvalModelLabel(tab.approvalModelId);
       return label ? `审批模型：${label}（本标签单独设置）` : '审批模型：未选择';
@@ -1017,7 +1017,7 @@
       badge.textContent = label;
       badge.classList.toggle('working', Boolean(tab.approvalStatus) && tab.approvalTone === 'info');
       badge.classList.toggle('danger', tab.approvalTone === 'error');
-      const historyLink = tab.view ? $('[data-approval-history]', tab.view) : null;
+      const historyLink = tab.view ? $('.approval-history-link[data-approval-history]', tab.view) : null;
       if (historyLink && historyLink !== badge) {
         historyLink.classList.toggle('hidden', !label);
         historyLink.classList.toggle('danger', tab.approvalTone === 'error');
@@ -1033,28 +1033,44 @@
     });
   }
   function sendApprovalControl(tab, action, extra = {}) {
-    if (!tab.ws || tab.ws.readyState !== WebSocket.OPEN) return false;
+    if (!tab?.ws || tab.ws.readyState !== WebSocket.OPEN) return false;
     tab.ws.send(JSON.stringify({ type:'approval', action, ...extra }));
     return true;
   }
   function requestApprovalState(tab, timeoutMs = 1500) {
-    if (!tab?.ws || tab.ws.readyState !== WebSocket.OPEN) return Promise.resolve(null);
+    const ws = tab?.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return Promise.resolve(null);
     const requestId = crypto.randomUUID();
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
+      let settled = false;
+      let timer = null;
+      const onMessage = (event) => {
+        let message;
+        try { message = JSON.parse(event.data); } catch { return; }
+        if (!message || message.type !== 'approval' || message.action !== 'state') return;
+        if (message.requestId && message.requestId !== requestId) return;
+        finish(message);
+      };
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        if (timer) { clearTimeout(timer); timer = null; }
+        if (typeof ws.removeEventListener === 'function') ws.removeEventListener('message', onMessage);
         tab.approvalStateRequests?.delete(requestId);
-        resolve(null);
-      }, timeoutMs);
-      tab.approvalStateRequests?.set(requestId, { resolve, timer });
-      if (!sendApprovalControl(tab, 'status', { requestId })) {
-        clearTimeout(timer);
-        tab.approvalStateRequests?.delete(requestId);
-        resolve(null);
-      }
+        resolve(value);
+      };
+      timer = setTimeout(() => finish(null), timeoutMs);
+      tab.approvalStateRequests?.set(requestId, { resolve: finish, timer, cleanup: () => finish(null) });
+      // Never overwrite ws.onmessage: attach an isolated listener and remove it once settled.
+      if (typeof ws.addEventListener === 'function') ws.addEventListener('message', onMessage);
+      if (!sendApprovalControl(tab, 'status', { requestId })) finish(null);
     });
   }
   function resolveApprovalStateRequests(tab) {
-    tab.approvalStateRequests?.forEach((pending) => { clearTimeout(pending.timer); pending.resolve(null); });
+    tab.approvalStateRequests?.forEach((pending) => {
+      if (typeof pending.cleanup === 'function') pending.cleanup();
+      else { clearTimeout(pending.timer); pending.resolve(null); }
+    });
     tab.approvalStateRequests?.clear();
   }
   async function enableTabApproval(tab, options = {}) {
@@ -1064,24 +1080,27 @@
     // silently restart it just because localStorage still held the old toggle.
     if (options.silent && !options.force && tab.approvalStateSynced) return;
     const models = state.user?.approvalModels || [];
-    if (!models.length) {
-      tab.approvalEnabled = false; persistSessions(); renderTabs();
-      if (!options.silent) { notify('请先在「设置 → 自动审批模型」中配置大模型', 'error'); openApprovalSettings(); }
+    const enabledModels = models.filter((item) => item.enabled !== false);
+    if (!enabledModels.length) {
+      tab.approvalEnabled = false; persistSessions(); updateApprovalIndicators();
+      if (!options.silent) { notify('请先在「设置 → 自动审批模型」中配置并启用大模型', 'error'); openApprovalSettings(); }
       else setTabApprovalStatus(tab, '未配置审批模型', 'error', 4000);
       return;
     }
-    const modelId = tab.approvalModelId && models.some((item) => item.id === tab.approvalModelId) ? tab.approvalModelId : defaultApprovalModelId();
-    if (!modelId) { tab.approvalEnabled = false; persistSessions(); renderTabs(); return; }
-    tab.approvalModelId = modelId;
-    if (!sendApprovalControl(tab, 'enable', { modelId })) {
+    const explicitValid = tab.approvalModelId && enabledModels.some((item) => item.id === tab.approvalModelId) ? tab.approvalModelId : '';
+    const effectiveModelId = explicitValid || defaultApprovalModelId();
+    if (!effectiveModelId) { tab.approvalEnabled = false; persistSessions(); updateApprovalIndicators(); return; }
+    // Preserve explicit choice vs follow-default ('')
+    if (tab.approvalModelId && !explicitValid) tab.approvalModelId = '';
+    if (!sendApprovalControl(tab, 'enable', { modelId: explicitValid })) {
       if (!options.silent) notify('终端未连接，无法开启自动审批', 'error');
       setTabApprovalStatus(tab, '终端未连接', 'error', 4000);
       return;
     }
     tab.approvalEnabled = true;
-    setTabApprovalStatus(tab, `已开启 · ${approvalModelLabel(modelId)}`, 'info', 4000);
-    persistSessions(); renderTabs();
-    if (!options.silent) notify(`已开启自动审批（${approvalModelLabel(modelId)}）`);
+    setTabApprovalStatus(tab, `已开启 · ${approvalModelLabel(effectiveModelId)}`, 'info', 4000);
+    persistSessions(); updateApprovalIndicators();
+    if (!options.silent) notify(`已开启自动审批（${approvalModelLabel(effectiveModelId)}）`);
   }
   function disableTabApproval(tab, options = {}) {
     if (!tab) return;
@@ -1089,7 +1108,7 @@
     tab.approvalEnabled = false; tab.approvalRememberAll = false;
     tab.highRiskWaiting = null;
     setTabApprovalStatus(tab, '', 'info');
-    persistSessions(); renderTabs();
+    persistSessions(); updateApprovalIndicators();
     if (!options.silent) notify('已关闭自动审批');
   }
   function toggleTabApproval(tab) {
@@ -1100,34 +1119,84 @@
   // choice overrides the account default for this tab only; an empty value
   // restores default-model tracking so later default changes follow the tab.
   function applyTabApprovalModel(tab, modelId) {
-    if (!tab) return;
+    if (!tab) return { ok:false, error:'未找到目标标签' };
     const models = state.user?.approvalModels || [];
-    const validId = models.some((item) => item.id === modelId) ? modelId : '';
-    tab.approvalModelId = validId;
-    if (tab.kind === 'ssh' && tab.approvalEnabled) {
-      if (sendApprovalControl(tab, 'enable', validId ? { modelId:validId } : {})) {
-        setTabApprovalStatus(tab, validId ? `已切换 · ${approvalModelLabel(validId)}` : '已改用默认模型', 'info', 4000);
+    const requested = String(modelId || '').trim();
+    let validId = '';
+    if (requested) {
+      const target = models.find((item) => item.id === requested);
+      if (!target) {
+        notify('所选审批模型不存在，请刷新后重试', 'error');
+        return { ok:false, error:'所选审批模型不存在' };
       }
+      if (target.enabled === false) {
+        notify(`审批模型「${target.name}」已停用，请先启用`, 'error');
+        return { ok:false, error:'审批模型已停用' };
+      }
+      validId = target.id;
     }
-    persistSessions(); renderTabs();
+    tab.approvalModelId = validId;
+    const effectiveId = validId || defaultApprovalModelId();
+    const effectiveLabel = effectiveId ? approvalModelLabel(effectiveId) : '';
+    const statusText = validId
+      ? `已切换 · ${approvalModelLabel(validId)}`
+      : (effectiveLabel ? `已改用默认 · ${effectiveLabel}` : '已改用默认模型');
+    const toastText = validId
+      ? `本标签审批模型已切换为「${approvalModelLabel(validId)}」`
+      : (effectiveLabel ? `本标签已切换为跟随默认（${effectiveLabel}）` : '本标签已切换为跟随默认审批模型');
+    if (tab.kind === 'ssh' && tab.ws && tab.ws.readyState === WebSocket.OPEN) {
+      sendApprovalControl(tab, 'set_model', { modelId: validId });
+    }
+    if (tab.approvalEnabled) {
+      setTabApprovalStatus(tab, statusText, 'info', 4000);
+    } else {
+      updateApprovalIndicators();
+    }
+    persistSessions();
+    notify(toastText);
+    return { ok:true, modelId:validId, effectiveId, label:effectiveLabel };
   }
-  function openTabApprovalModelPicker(tab) {
-    if (!tab) return;
-    const models = state.user?.approvalModels || [];
-    const backdrop = document.createElement('div');
-    backdrop.className = 'modal-backdrop';
+  function renderTabApprovalModelOptions(tab, models = state.user?.approvalModels || []) {
+    const currentId = String(tab?.approvalModelId || '');
+    const defaultId = defaultApprovalModelId();
+    const defaultLabel = defaultId ? approvalModelLabel(defaultId) : '自动选择首个已启用模型';
+    const followCurrent = currentId === '';
+    const followButton = `<button type="button" class="approval-model-option follow-default${followCurrent ? ' current' : ''}" data-model-id="" aria-pressed="${followCurrent ? 'true' : 'false'}"><strong>跟随默认${followCurrent ? '（当前）' : ''}</strong><small>当前默认：${escapeHtml(maskApprovalSecrets(defaultLabel))}</small></button>`;
     const options = models.map((item) => {
       const disabled = item.enabled === false;
-      const current = !disabled && item.id === tab.approvalModelId;
-      return `<button type="button" class="approval-model-option${disabled ? ' disabled' : ''}${current ? ' current' : ''}" data-model-id="${escapeHtml(item.id)}" ${disabled ? 'disabled' : ''}><strong>${escapeHtml(item.name)}${current ? '（当前）' : ''}</strong><small>${escapeHtml(maskApprovalSecrets(item.baseUrl))} · ${escapeHtml(maskApprovalSecrets(item.model))}${disabled ? ' · 已停用' : ''}</small></button>`;
+      const current = !disabled && item.id === currentId;
+      return `<button type="button" class="approval-model-option${disabled ? ' disabled' : ''}${current ? ' current' : ''}" data-model-id="${escapeHtml(item.id)}" aria-pressed="${current ? 'true' : 'false'}" ${disabled ? 'disabled' : ''}><strong>${escapeHtml(item.name)}${current ? '（当前）' : ''}</strong><small>${escapeHtml(maskApprovalSecrets(item.baseUrl))} · ${escapeHtml(maskApprovalSecrets(item.model))}${disabled ? ' · 已停用' : ''}</small></button>`;
     }).join('');
-    backdrop.innerHTML = `<div class="modal approval-modal"><div class="modal-head"><h3>本标签审批模型</h3><button type="button" class="icon-btn" data-close aria-label="关闭">×</button></div><div class="modal-body"><p class="settings-note">只影响标签「${escapeHtml(tab.name)}」：开启自动审批时使用这里选择的模型；选择「跟随默认」则跟随账户默认审批模型。</p><button type="button" class="approval-model-option follow-default${tab.approvalModelId === '' ? ' current' : ''}" data-model-id=""><strong>跟随默认</strong><small>账户默认模型变更时自动跟随</small></button>${options || '<div class="empty">还没有配置审批模型，请先在「设置 → 自动审批模型」中添加。</div>'}</div><div class="modal-actions"><button type="button" class="secondary" data-close>关闭</button></div></div>`;
+    return `${followButton}${options || '<div class="empty">还没有配置审批模型，请先在「设置 → 自动审批模型」中添加。</div>'}`;
+  }
+  function openTabApprovalModelPicker(tab, options = {}) {
+    if (!tab) return;
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+    backdrop.innerHTML = `<div class="modal approval-modal"><div class="modal-head"><h3>本标签审批模型</h3><button type="button" class="icon-btn" data-close aria-label="关闭">×</button></div><div class="modal-body"><p class="settings-note">只影响标签「${escapeHtml(tab.name)}」：切换后立即生效，不会中断当前自动审批；选择「跟随默认」则跟随账户默认审批模型。</p><div data-tab-model-list>${renderTabApprovalModelOptions(tab)}</div></div><div class="modal-actions"><button type="button" class="secondary" data-open-approval-settings>管理模型</button><button type="button" class="secondary" data-close>关闭</button></div></div>`;
     document.body.appendChild(backdrop);
-    backdrop.querySelectorAll('[data-close]').forEach((button) => button.onclick = () => backdrop.remove());
-    backdrop.querySelectorAll('.approval-model-option').forEach((button) => button.onclick = () => {
-      applyTabApprovalModel(tab, button.dataset.modelId || '');
-      backdrop.remove();
-    });
+    const listContainer = $('[data-tab-model-list]', backdrop);
+    const close = () => backdrop.remove();
+    backdrop.addEventListener('click', (event) => { if (event.target === backdrop) close(); });
+    backdrop.querySelectorAll('[data-close]').forEach((button) => { button.onclick = close; });
+    const manageBtn = $('[data-open-approval-settings]', backdrop);
+    if (manageBtn) manageBtn.onclick = () => { close(); openApprovalSettings(); };
+    if (listContainer) {
+      listContainer.addEventListener('click', (event) => {
+        const button = event.target.closest('.approval-model-option');
+        if (!button || button.disabled || button.classList.contains('disabled')) return;
+        const result = applyTabApprovalModel(tab, button.dataset.modelId || '');
+        if (!result.ok) return;
+        listContainer.innerHTML = renderTabApprovalModelOptions(tab);
+        if (typeof options.onSelected === 'function') options.onSelected(result);
+        close();
+      });
+    }
+    if (!(state.user?.approvalModels || []).length) {
+      void refreshApprovalModels().then((latest) => {
+        if (listContainer && backdrop.isConnected) listContainer.innerHTML = renderTabApprovalModelOptions(tab, latest);
+      });
+    }
   }
   function rearmTabApproval(tab) {
     if (!tab || tab.kind !== 'ssh') return;
@@ -1141,25 +1210,38 @@
     if (message.requestId) {
       const pending = tab.approvalStateRequests?.get(message.requestId);
       if (pending) {
-        clearTimeout(pending.timer);
-        tab.approvalStateRequests.delete(message.requestId);
         pending.resolve(message);
       }
     }
     if (action === 'state') {
       tab.approvalStateSynced = true;
       tab.approvalEnabled = message.enabled === true;
-      if (message.modelId) tab.approvalModelId = message.modelId;
-      else if (message.enabled === true) {
-        // No explicit model recorded: track the server's effective model so a
-        // default-model change in settings follows this tab live.
-        const effective = defaultApprovalModelId();
-        if (effective) tab.approvalModelId = effective;
+      if (message.followDefault === true) {
+        tab.approvalModelId = '';
+      } else if (message.explicitModelId !== undefined) {
+        tab.approvalModelId = String(message.explicitModelId || '');
+      } else if (message.modelId) {
+        tab.approvalModelId = message.modelId;
       }
       tab.approvalRememberAll = Boolean(message.rememberAll);
-      if (tab.approvalEnabled) { tab.approvalStopReason = ''; tab.approvalStopReasonMessage = ''; }
-      else if (message.reason && message.reason !== 'client-disabled') { tab.approvalStopReason = message.reason; tab.approvalStopReasonMessage = message.message || ''; }
-      setTabApprovalStatus(tab, '', 'info');
+      const stopReason = String(message.stopReason || '');
+      if (tab.approvalEnabled) {
+        tab.approvalStopReason = ''; tab.approvalStopReasonMessage = '';
+      } else if (stopReason && stopReason !== 'client_disabled' && stopReason !== 'client-disabled') {
+        tab.approvalStopReason = stopReason; tab.approvalStopReasonMessage = message.message || '';
+      } else if (message.reason && message.reason !== 'client_disabled' && message.reason !== 'client-disabled' && message.reason !== 'model_changed') {
+        tab.approvalStopReason = message.reason; tab.approvalStopReasonMessage = message.message || '';
+      }
+      if (message.reason === 'model_changed') {
+        const modelDisplay = message.modelName
+          ? (message.model ? `${message.modelName} · ${message.model}` : message.modelName)
+          : (tab.approvalModelId ? approvalModelLabel(tab.approvalModelId) : '');
+        if (tab.approvalEnabled) {
+          setTabApprovalStatus(tab, message.followDefault ? (modelDisplay ? `已改用默认 · ${modelDisplay}` : '已改用默认模型') : (modelDisplay ? `已切换 · ${modelDisplay}` : '审批模型已切换'), 'info', 4000);
+        }
+      } else {
+        setTabApprovalStatus(tab, '', 'info');
+      }
       persistSessions(); updateApprovalIndicators();
     } else if (action === 'evaluating') {
       setTabApprovalStatus(tab, '正在让模型评估…', 'info');
@@ -1171,7 +1253,7 @@
       if (message.highRisk === true) {
         // High-risk prompts wait for the human: keep the red warning until the
         // terminal prompt is answered, then record the manual outcome.
-        setTabApprovalStatus(tab, `${message.message || '高危提示需要人工处理'}（在终端输入 1/2/3 后消失）`, 'error', 0);
+        setTabApprovalStatus(tab, `${message.message || '高危提示需要人工处理'}（在终端按 1/2/3、Esc 或方向键+回车后消失）`, 'error', 0);
         tab.highRiskWaiting = { promptKey: message.promptKey || '', reason: message.reason || '', since: Date.now() };
         notify(`${tab.name}：${message.message || '高危提示需要人工处理'}`, 'error');
         markTabAttention(tab, 'input');
@@ -1191,6 +1273,12 @@
       else if (!tab.highRiskWaiting) setTabApprovalStatus(tab, '提示已消失', 'info', 3000);
       else { tab.highRiskWaiting = null; setTabApprovalStatus(tab, '提示已消失', 'info', 3000); }
     } else if (action === 'error') {
+      if (message.reason === 'set_model_failed') {
+        // Switching model failed: keep current approvalEnabled intact and only report error.
+        setTabApprovalStatus(tab, message.message || '切换审批模型失败', 'error', 5000);
+        notify(message.message || '切换审批模型失败', 'error');
+        return;
+      }
       tab.approvalEnabled = false; persistSessions();
       setTabApprovalStatus(tab, message.message || '自动审批不可用', 'error', 6000);
       notify(message.message || '自动审批不可用', 'error');
@@ -1383,6 +1471,16 @@
   }
   function latestCodexStatus(tab) {
     const text = terminalTailText(tab);
+    if (window.NexTermApprovalPrompt && typeof window.NexTermApprovalPrompt.analyzeApprovalScreen === 'function') {
+      const analyzed = window.NexTermApprovalPrompt.analyzeApprovalScreen(text);
+      return {
+        inputRequired: Boolean(analyzed.inputRequired),
+        codexActive: Boolean(analyzed.codexActive),
+        codexCompleted: Boolean(analyzed.codexCompleted),
+        codexIdle: Boolean(analyzed.codexIdle),
+        completionKey: analyzed.completionKey || ''
+      };
+    }
     const lastMatch = (pattern) => {
       const globalPattern = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`);
       let match; let result = { index:-1, text:'' };
@@ -1511,7 +1609,13 @@
     // handler would otherwise schedule another reconnect and race with the
     // fresh connection, so the button looked unresponsive.
     const oldSocket = tab.ws; tab.ws = null; tab.wsGeneration += 1;
-    if (oldSocket) { oldSocket.onopen = null; oldSocket.onmessage = null; oldSocket.onclose = null; oldSocket.onerror = null; try { oldSocket.close(); } catch { /* socket already closed */ } }
+    if (oldSocket) {
+      if (oldSocket._nextermOnMessage && typeof oldSocket.removeEventListener === 'function') {
+        oldSocket.removeEventListener('message', oldSocket._nextermOnMessage);
+      }
+      oldSocket.onopen = null; oldSocket.onmessage = null; oldSocket.onclose = null; oldSocket.onerror = null;
+      try { oldSocket.close(); } catch { /* socket already closed */ }
+    }
     connectTab(tab);
   }
   function currentTakenOverTabs() {
@@ -1621,8 +1725,10 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
     const isCurrentSocket = () => tab.ws === ws && tab.wsGeneration === generation;
     ws.onopen = () => { if (!isCurrentSocket()) return ws.close(); tab.reconnectAttempt = 0; if (tab.id === state.activeTab) fitTerminal(tab); const dimensions = tab.terminal ? { cols: tab.terminal.cols, rows: tab.terminal.rows } : {}; ws.send(JSON.stringify({ type:'connect', serverId:tab.serverId, sessionId:tab.id, lastSeq:tab.lastSeq, initialCwd:tab.initialCwd || '', tabName:tab.name || '', tabId:tab.id, ...dimensions })); };
     // xterm follows the live tail on its own while the reader is not scrolling, so forcing the viewport to the bottom on every output frame would cancel an in-flight upward scroll and hide the newest frame (a finished Codex session, a fresh prompt) until the reader hits F5.  Re-assert it next frame, guarded by the user-scroll flag.
-    ws.onmessage = (event) => { if (!isCurrentSocket()) return; let message; try { message = JSON.parse(event.data); } catch { return; } if (message.type === 'connected') { if (!message.resumed && tab.lastSeq) tab.lastSeq = 0; tab.reconnectBlocked = false; state.takenOverTabs.delete(tab.id); refreshSessionTakeoverDialog(); tab.connected = true; if (!message.resumed) { if (tab.attentionTimer) clearTimeout(tab.attentionTimer); tab.attentionTimer = null; tab.taskWasWorking = false; tab.lastCompletionKey = ''; } tab.reconnectAttempt = 0; renderTabs(); refreshTabCwd(tab); if (tab.approvalEnabled) requestAnimationFrame(() => enableTabApproval(tab, { silent:true })); } else if (message.type === 'snapshot') { restoreTerminalSnapshot(tab, message, isCurrentSocket); } else if (message.type === 'output') { if (message.seq && message.seq <= tab.lastSeq) return; tab.lastSeq = Math.max(tab.lastSeq, Number(message.seq || 0)); const bytes = Uint8Array.from(atob(message.data), (char) => char.charCodeAt(0)); tab.terminal?.write(bytes, () => { if (!isCurrentSocket() || tab.restoring) return; trackTabOutput(tab); detectTerminalExit(tab); requestAnimationFrame(() => { refreshTerminalTail(tab); }); }); } else if (message.type === 'cwd') { const pending = tab.cwdRequests?.get(message.requestId); if (!pending) return; clearTimeout(pending.timer); tab.cwdRequests.delete(message.requestId); const directory = String(message.path || ''); if (directory.startsWith('/')) { tab.currentDirectory = directory; persistSessions(); updateTabNames(); } pending.resolve(directory || tab.currentDirectory || tab.initialCwd || ''); } else if (message.type === 'approval') { handleApprovalMessage(tab, message); } else if (message.type === 'error') { tab.connected = false; tab.terminal?.write(`\r\n\x1b[31m${message.message}\x1b[0m\r\n`); notify(message.message, 'error'); renderTabs(); } else if (message.type === 'closed') { tab.connected = false; if (message.reason === 'remote-closed') { closeTab(tab.id); return; } renderTabs(); } };
-    ws.onclose = (event) => { if (!isCurrentSocket()) return; tab.ws = null; tab.connected = false; tab.restoring = false; if (tab.terminal?.element) tab.terminal.element.style.visibility = ''; resolveCwdRequests(tab, tab.currentDirectory || tab.initialCwd || ''); renderTabs(); if (event.code === 4401) { clearClientSession(); return; } if (event.code === 4000) { tab.reconnectBlocked = true; showSessionTakeoverDialog(tab); return; } if (!tab.manualClose) scheduleReconnect(tab, event.code === 4402); };
+    const onWsMessage = (event) => { if (!isCurrentSocket()) return; let message; try { message = JSON.parse(event.data); } catch { return; } if (message.type === 'connected') { if (!message.resumed && tab.lastSeq) tab.lastSeq = 0; tab.reconnectBlocked = false; state.takenOverTabs.delete(tab.id); refreshSessionTakeoverDialog(); tab.connected = true; if (!message.resumed) { if (tab.attentionTimer) clearTimeout(tab.attentionTimer); tab.attentionTimer = null; tab.taskWasWorking = false; tab.lastCompletionKey = ''; } tab.reconnectAttempt = 0; renderTabs(); refreshTabCwd(tab); if (tab.approvalEnabled) requestAnimationFrame(() => enableTabApproval(tab, { silent:true })); } else if (message.type === 'snapshot') { restoreTerminalSnapshot(tab, message, isCurrentSocket); } else if (message.type === 'output') { if (message.seq && message.seq <= tab.lastSeq) return; tab.lastSeq = Math.max(tab.lastSeq, Number(message.seq || 0)); const bytes = Uint8Array.from(atob(message.data), (char) => char.charCodeAt(0)); tab.terminal?.write(bytes, () => { if (!isCurrentSocket() || tab.restoring) return; trackTabOutput(tab); detectTerminalExit(tab); requestAnimationFrame(() => { refreshTerminalTail(tab); }); }); } else if (message.type === 'cwd') { const pending = tab.cwdRequests?.get(message.requestId); if (!pending) return; clearTimeout(pending.timer); tab.cwdRequests.delete(message.requestId); const directory = String(message.path || ''); if (directory.startsWith('/')) { tab.currentDirectory = directory; persistSessions(); updateTabNames(); } pending.resolve(directory || tab.currentDirectory || tab.initialCwd || ''); } else if (message.type === 'approval') { handleApprovalMessage(tab, message); } else if (message.type === 'error') { tab.connected = false; tab.terminal?.write(`\r\n\x1b[31m${message.message}\x1b[0m\r\n`); notify(message.message, 'error'); renderTabs(); } else if (message.type === 'closed') { tab.connected = false; if (message.reason === 'remote-closed') { closeTab(tab.id); return; } renderTabs(); } };
+    ws._nextermOnMessage = onWsMessage;
+    ws.addEventListener('message', onWsMessage);
+    ws.onclose = (event) => { ws.removeEventListener('message', onWsMessage); if (!isCurrentSocket()) return; tab.ws = null; tab.connected = false; tab.restoring = false; if (tab.terminal?.element) tab.terminal.element.style.visibility = ''; resolveCwdRequests(tab, tab.currentDirectory || tab.initialCwd || ''); renderTabs(); if (event.code === 4401) { clearClientSession(); return; } if (event.code === 4000) { tab.reconnectBlocked = true; showSessionTakeoverDialog(tab); return; } if (!tab.manualClose) scheduleReconnect(tab, event.code === 4402); };
     ws.onerror = () => { if (isCurrentSocket() && !tab.manualClose && tab.connected) notify('连接暂时中断，远端会话将保留并自动重连', 'error'); };
   }
   // 惰性桥接通道：让 RFB 构造函数拿到一个"看似合法"的通道对象（属性代理到内部引用），
@@ -2182,9 +2288,16 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
       if (!tab.sftp || !state.tabs.has(tab.id)) return;
       loadFiles(tab, currentDirectory || tab.currentDirectory || tab.initialCwd || $('.path-input', panel).value || '/');
     }; tab.openSftp = () => toggleSftp(true);
-    $('[data-approval-history]', view).onclick = () => openApprovalHistoryModal();
-    const badge = $('.approval-badge', view);
-    if (badge) badge.onclick = () => openApprovalHistoryModal();
+    view.querySelectorAll('[data-approval-history]').forEach((trigger) => {
+      trigger.onclick = (event) => { event.stopPropagation(); openApprovalHistoryModal(tab); };
+      trigger.onkeydown = (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          event.stopPropagation();
+          openApprovalHistoryModal(tab);
+        }
+      };
+    });
     $('[data-sftp]', view).onclick = () => toggleSftp(); $('[data-sftp-close]', view).onclick = () => toggleSftp(false); $('[data-reconnect]', view).onclick = () => reconnectTab(tab); $('[data-refresh]', view).onclick = () => loadFiles(tab, $('.path-input', view).value); $('[data-up]', view).onclick = () => { const current = sftpPath($('.path-input', view).value); loadFiles(tab, current === '/' ? '/' : current.split('/').slice(0,-1).join('/') || '/'); }; $('[data-mkdir]', view).onclick = async () => { const name = prompt('目录名称'); if (!name) return; try { await api(`/api/servers/${tab.serverId}/files/mkdir`, { method:'POST', body:JSON.stringify({ path:$('.path-input', view).value, name }) }); loadFiles(tab, $('.path-input', view).value); } catch (e) { notify(e.message, 'error'); } }; const handleUploadSelection = (event) => { const input = event.currentTarget; const files = [...input.files]; if (!files.length) return; startUploads(tab, files, view, input); }; $('[data-upload]', view).onchange = handleUploadSelection; $('[data-upload-directory]', view).onchange = handleUploadSelection;
   }
   function uploadErrorMessage(xhr) {
@@ -2391,7 +2504,9 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
     no_model: '未配置可用的审批模型',
     rate_limited: '审批模型调用过于频繁，触发限流保护',
     upstream_failures: '审批模型连续多次调用失败，已进入冷却保护',
+    key_no_effect: '连续自动按键后确认提示仍未消失，已停止自动审批并交回人工处理',
     write_failed: '向终端写入按键失败（终端可能已断开）',
+    account_missing: '账户信息不可用，已停止自动审批',
     client_disabled: '已按你的操作关闭',
     stopped: '自动审批已停止'
   };
@@ -2450,7 +2565,7 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
         updateDefaultStatus(currentDefault, false);
         renderDefault();
         if (changed) {
-          const item = $(`.approval-item.is-default[data-test-result="${currentDefault}"]`, list);
+          const item = [...list.querySelectorAll('.approval-item.is-default')].find((el) => el.dataset.approvalItem === currentDefault) || null;
           const status = $('[data-approval-default-status]', defaultSlot);
           const model = models.find((m) => m.id === currentDefault);
           notify(currentDefault ? `默认审批模型已切换为「${model ? model.name : currentDefault}」` : '已恢复自动选择审批模型');
@@ -2495,9 +2610,10 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
           const editing = editor.dataset.editing;
           try {
             const result = await api(editing ? `/api/approval-models/${editing}` : '/api/approval-models', { method: editing ? 'PUT' : 'POST', body });
-            models = result.models || [];
+            models = Array.isArray(result.models) ? result.models : [];
+            if (!state.user) state.user = {};
             state.user.approvalModels = models;
-            closeEditor(); renderList(); notify(editing ? '审批模型已更新' : '审批模型已添加');
+            closeEditor(); renderList(); updateApprovalIndicators(); notify(editing ? '审批模型已更新' : '审批模型已添加');
           } catch (e) { error.textContent = e.message; }
         };
       };
@@ -2517,24 +2633,19 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
           if (button.isConnected) syncDefaultMarks(state.user?.preferences?.approvalDefaultModelId || '');
         }
       };
-      // Push the new default into every already-open SSH terminal so the
-      // switch takes effect immediately without reopening the tab.
+      // Push the new default into open SSH terminals that follow the default
+      // model without interrupting active approval or overwriting per-tab picks.
       const applyDefaultToOpenTabs = (id) => {
         state.tabs.forEach((tab) => {
           if (tab.kind !== 'ssh' || !tab.approvalEnabled) return;
-          if (id) {
-            tab.approvalModelId = id;
-            if (sendApprovalControl(tab, 'enable', { modelId:id })) {
-              setTabApprovalStatus(tab, `已切换 · ${approvalModelLabel(id)}`, 'info', 4000);
-            }
-          } else {
-            // Restore auto-selection: clear the explicit model and let the
-            // server resolve the effective default; the state event syncs back.
-            tab.approvalModelId = '';
-            sendApprovalControl(tab, 'enable');
+          if (tab.approvalModelId) return;
+          if (sendApprovalControl(tab, 'set_model', { modelId: '' })) {
+            const label = id ? approvalModelLabel(id) : approvalModelLabel(defaultApprovalModelId());
+            setTabApprovalStatus(tab, label ? `默认模型已切换 · ${label}` : '已跟随默认模型', 'info', 4000);
           }
         });
         persistSessions();
+        updateApprovalIndicators();
       };
       list.onclick = async (event) => {
         const defaultButton = event.target.closest('[data-default]');
@@ -2545,7 +2656,7 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
         if (event.target.closest('[data-edit]')) { renderEditor(model); return; }
         if (event.target.closest('[data-delete]')) {
           if (!confirm(`删除审批模型「${model?.name || ''}」？`)) return;
-          try { const result = await api(`/api/approval-models/${id}`, { method:'DELETE' }); state.user.approvalModels = result.models || []; models = state.user.approvalModels; if (result.preferences) state.user.preferences = result.preferences; closeEditor(); renderList(); notify('审批模型已删除'); }
+          try { const result = await api(`/api/approval-models/${id}`, { method:'DELETE' }); state.user.approvalModels = result.models || []; models = state.user.approvalModels; if (result.preferences) state.user.preferences = result.preferences; closeEditor(); renderList(); updateApprovalIndicators(); notify('审批模型已删除'); }
           catch (e) { notify(e.message, 'error'); }
           return;
         }
@@ -2591,20 +2702,82 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
   // Values can arrive percent-encoded (legacy data or a paste from an address
   // bar). Decode for display/editing only; the save path re-validates.
   const cleanApprovalField = (value) => { try { return decodeURIComponent(String(value || '')); } catch { return String(value || ''); } };
-  function openApprovalHistoryModal() {
+  function openApprovalHistoryModal(targetTab = null) {
     const backdrop = document.createElement('div');
     backdrop.className = 'modal-backdrop';
-    const live = state.activeTab ? state.tabs.get(state.activeTab) : null;
+    const live = (targetTab && state.tabs.has(targetTab.id) ? state.tabs.get(targetTab.id) : null)
+      || (state.activeTab ? state.tabs.get(state.activeTab) : null);
     const scopeSessionId = live ? live.id : '';
     const scopeSessionName = live ? (live.name || '') : '';
     const scopeHost = live ? (state.servers.find((item) => item.id === live.serverId)?.host || '') : '';
     const scopeLabel = scopeHost ? `${scopeSessionName || '当前标签'} · ${scopeHost}` : (scopeSessionName || '当前标签');
-    backdrop.innerHTML = `<div class="modal approval-modal"><div class="modal-head"><h3>自动审批记录 · <small style="font-weight:500;color:var(--muted)">${escapeHtml(scopeLabel)}</small></h3><button type="button" class="secondary" data-tab-model-picker${live?.kind === 'ssh' ? '' : ' hidden'} title="为当前标签单独选择自动审批模型">本标签审批模型</button><button type="button" class="icon-btn" data-close aria-label="关闭">×</button></div><div class="modal-body"><div class="approval-history"><h4>最近一次停止</h4><div class="approval-history-list" data-history-stop><div class="empty">正在加载…</div></div><h4>高危人工处理</h4><div class="approval-history-list" data-history-high><div class="empty">正在加载…</div></div><h4>最近模型决定</h4><div class="approval-history-list" data-history-decisions><div class="empty">正在加载…</div></div></div></div><div class="modal-actions"><button type="button" class="secondary" data-close>关闭</button></div></div>`;
+    const tabModelSection = live?.kind === 'ssh'
+      ? `<div class="approval-tab-models"><h4>本标签审批模型</h4><div class="approval-tab-models-grid" data-history-model-picker>${renderTabApprovalModelOptions(live)}</div></div>`
+      : '';
+    backdrop.innerHTML = `<div class="modal approval-modal"><div class="modal-head"><h3>自动审批记录 · <small style="font-weight:500;color:var(--muted)">${escapeHtml(scopeLabel)}</small></h3><button type="button" class="secondary" data-tab-model-picker${live?.kind === 'ssh' ? '' : ' hidden'} title="为当前标签单独选择自动审批模型">本标签审批模型</button><button type="button" class="icon-btn" data-close aria-label="关闭">×</button></div><div class="modal-body"><div class="approval-history">${tabModelSection}<h4>最近一次停止</h4><div class="approval-history-list" data-history-stop><div class="empty">正在加载…</div></div><h4>高危人工处理</h4><div class="approval-history-list" data-history-high><div class="empty">正在加载…</div></div><h4>最近模型决定</h4><div class="approval-history-list" data-history-decisions><div class="empty">正在加载…</div></div></div></div><div class="modal-actions"><button type="button" class="secondary" data-close>关闭</button></div></div>`;
     document.body.appendChild(backdrop);
-    backdrop.querySelectorAll('[data-close]').forEach((button) => button.onclick = () => backdrop.remove());
-    const modelPickerButton = $('[data-tab-model-picker]', backdrop);
-    if (modelPickerButton) modelPickerButton.onclick = () => { backdrop.remove(); openTabApprovalModelPicker(live); };
+    const close = () => backdrop.remove();
+    backdrop.addEventListener('click', (event) => { if (event.target === backdrop) close(); });
+    backdrop.querySelectorAll('[data-close]').forEach((button) => { button.onclick = close; });
     const escape = escapeHtml;
+    let stopReason = live ? (live.approvalStopReason || '') : '';
+    let stopMessage = live ? (live.approvalStopReasonMessage || '') : '';
+    let stopModel = live ? approvalModelLabel(live.approvalModelId || defaultApprovalModelId()) : '';
+    let stopRememberAll = Boolean(live?.approvalRememberAll);
+    let liveEnabled = Boolean(live?.approvalEnabled);
+    let modelChangedInModal = false;
+    const stopHost = live ? (state.servers.find((item) => item.id === live.serverId)?.host || live.name || '') : '';
+
+    const renderStopSection = () => {
+      const stopSlot = $('[data-history-stop]', backdrop);
+      if (!stopSlot) return;
+      const stopLabel = approvalStopLabel(stopReason, stopMessage);
+      stopSlot.innerHTML = live
+        ? (liveEnabled
+            ? `<div class="approval-history-item"><div class="approval-history-item-head"><span>${escape(stopHost)}</span><span class="risk-tag risk-low">运行中</span></div><small>自动审批当前已开启${stopModel ? `（${escape(maskApprovalSecrets(stopModel))}）` : ''}${stopRememberAll ? ' · 已记住同类操作' : ''}。</small></div>`
+            : stopReason
+              ? `<div class="approval-history-item"><div class="approval-history-item-head"><span>${escape(stopHost)}</span><span class="risk-tag risk-medium">已停止</span></div><small>${escape(stopLabel)}</small>${stopModel ? `<small>使用模型：${escape(maskApprovalSecrets(stopModel))}${stopRememberAll ? ' · 已记住同类操作' : ''}</small>` : ''}<div class="approval-history-actions"><button type="button" class="primary" data-rearm-approval>重新开启自动审批</button><button type="button" class="secondary" data-approval-settings>更换/配置模型</button></div></div>`
+              : '<div class="empty">该标签尚未触发过自动审批停止。</div>')
+        : '<div class="empty">当前没有已连接的终端标签。</div>';
+      const rearmBtn = $('[data-rearm-approval]', stopSlot);
+      if (rearmBtn) rearmBtn.onclick = () => { rearmTabApproval(live); close(); };
+      const cfgBtn = $('[data-approval-settings]', stopSlot);
+      if (cfgBtn) cfgBtn.onclick = () => { close(); openApprovalSettings(); };
+    };
+
+    const inlineModelPicker = $('[data-history-model-picker]', backdrop);
+    const refreshInlineModelPicker = () => {
+      if (inlineModelPicker && live && backdrop.isConnected) {
+        inlineModelPicker.innerHTML = renderTabApprovalModelOptions(live);
+      }
+    };
+    if (inlineModelPicker && live) {
+      inlineModelPicker.addEventListener('click', (event) => {
+        const button = event.target.closest('.approval-model-option');
+        if (!button || button.disabled || button.classList.contains('disabled')) return;
+        const picked = applyTabApprovalModel(live, button.dataset.modelId || '');
+        if (!picked.ok) return;
+        modelChangedInModal = true;
+        stopModel = picked.label || '';
+        refreshInlineModelPicker();
+        renderStopSection();
+      });
+    }
+    const modelPickerButton = $('[data-tab-model-picker]', backdrop);
+    if (modelPickerButton && live) {
+      modelPickerButton.onclick = (event) => {
+        event.stopPropagation();
+        openTabApprovalModelPicker(live, {
+          onSelected: (picked) => {
+            modelChangedInModal = true;
+            stopModel = picked.label || '';
+            refreshInlineModelPicker();
+            renderStopSection();
+          }
+        });
+      };
+    }
+
     const fmtTime = (value) => { try { return new Date(value).toLocaleString(); } catch { return String(value || ''); } };
     const RISK_LABELS = { low:'低', medium:'中', high:'高', critical:'严重' };
     const choiceLabel = (choice, fallback = '') => APPROVAL_CHOICE_LABELS[choice] || fallback || choice || '—';
@@ -2614,34 +2787,34 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
       return `<details class="approval-history-block"><summary>待确认内容</summary><pre>${escape(maskApprovalSecrets(text.slice(0, 1200)))}</pre></details>`;
     };
     void (async () => {
+      if (live?.kind === 'ssh' && !(state.user?.approvalModels || []).length) {
+        await refreshApprovalModels();
+        refreshInlineModelPicker();
+      }
       let result;
       const qs = new URLSearchParams();
       if (scopeSessionId) qs.set('sessionId', scopeSessionId);
       if (scopeSessionName && !scopeSessionId) qs.set('sessionName', scopeSessionName);
       const qsString = qs.toString();
       try { result = await api(`/api/approval-history${qsString ? `?${qsString}` : ''}`); } catch (e) { $('[data-history-high]', backdrop).innerHTML = `<div class="empty">${escape(e.message)}</div>`; $('[data-history-decisions]', backdrop).innerHTML = '<div class="empty">无记录</div>'; return; }
-      let stopReason = live ? (live.approvalStopReason || '') : '';
-      let stopMessage = live ? (live.approvalStopReasonMessage || '') : '';
-      let stopModel = ''; let stopRememberAll = false; let liveEnabled = false;
       if (live && live.kind === 'ssh') {
         try {
           const st = await requestApprovalState(live, 1500);
-          if (st && st.action === 'state') { stopReason = st.stopReason || stopReason; stopMessage = st.message || stopMessage; stopModel = st.modelName ? `${st.modelName} · ${st.model}` : (st.model || ''); stopRememberAll = Boolean(st.rememberAll); liveEnabled = st.enabled === true; }
+          if (st && st.action === 'state') {
+            stopReason = st.stopReason || stopReason;
+            stopMessage = st.message || stopMessage;
+            stopRememberAll = Boolean(st.rememberAll);
+            liveEnabled = st.enabled === true;
+            if (!modelChangedInModal) {
+              stopModel = st.modelName ? `${st.modelName} · ${st.model}` : (st.model || stopModel);
+              if (st.followDefault === true) live.approvalModelId = '';
+              else if (st.explicitModelId !== undefined) live.approvalModelId = String(st.explicitModelId || '');
+              refreshInlineModelPicker();
+            }
+          }
         } catch { /* status fetch is best-effort */ }
       }
-      const stopHost = live ? (state.servers.find((item) => item.id === live.serverId)?.host || live.name || '') : '';
-      const stopLabel = approvalStopLabel(stopReason, stopMessage);
-      $('[data-history-stop]', backdrop).innerHTML = live
-        ? (liveEnabled
-            ? `<div class="approval-history-item"><div class="approval-history-item-head"><span>${escape(stopHost)}</span><span class="risk-tag risk-low">运行中</span></div><small>自动审批当前已开启${stopModel ? `（${escape(maskApprovalSecrets(stopModel))}）` : ''}。</small></div>`
-            : stopReason
-              ? `<div class="approval-history-item"><div class="approval-history-item-head"><span>${escape(stopHost)}</span><span class="risk-tag risk-medium">已停止</span></div><small>${escape(stopLabel)}</small>${stopModel ? `<small>使用模型：${escape(maskApprovalSecrets(stopModel))}${stopRememberAll ? ' · 已记住同类操作' : ''}</small>` : ''}<div class="approval-history-actions"><button type="button" class="primary" data-rearm-approval>重新开启自动审批</button><button type="button" class="secondary" data-approval-settings>更换/配置模型</button></div></div>`
-              : '<div class="empty">该标签尚未触发过自动审批停止。</div>')
-        : '<div class="empty">当前没有已连接的终端标签。</div>';
-      const rearmBtn = $('[data-rearm-approval]', backdrop);
-      if (rearmBtn) rearmBtn.onclick = () => { rearmTabApproval(live); backdrop.remove(); };
-      const cfgBtn = $('[data-approval-settings]', backdrop);
-      if (cfgBtn) cfgBtn.onclick = () => { backdrop.remove(); openApprovalSettings(); };
+      renderStopSection();
       const highRisk = Array.isArray(result.highRisk) ? result.highRisk : [];
       $('[data-history-high]', backdrop).innerHTML = highRisk.length ? highRisk.map((entry) => {
         const risk = entry.risk ? `<span class="risk-tag risk-${escape(entry.risk)}">${escape(RISK_LABELS[entry.risk] || entry.risk)}</span>` : '';

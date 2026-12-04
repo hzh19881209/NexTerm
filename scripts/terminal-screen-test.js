@@ -5,6 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { Terminal } = require('@xterm/headless');
 const { TerminalScreen, SCROLLBACK } = require('../lib/terminal-screen');
+const approvalPrompt = require('../lib/approval-prompt');
 
 const write = (terminal, data) => new Promise((resolve) => terminal.write(data, resolve));
 const snapshot = (screen) => new Promise((resolve) => screen.snapshot(resolve));
@@ -151,13 +152,7 @@ test('large output pauses SSH reads until the screen parser catches up', () => {
 // The approval model must judge the pending command, not the whole TUI dump:
 // a 48-line screen full of `rm -rf` mentions elsewhere made every tmp cleanup
 // come back `unsafe`.
-test('approval prompt block isolates the pending command', async (t) => {
-  const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
-  const source = serverSource.slice(serverSource.indexOf('function approvalPromptBlock('), serverSource.indexOf('function sessionPromptState('));
-  const regexSource = serverSource.slice(serverSource.indexOf('const CODEX_ACTIVE_RE'), serverSource.indexOf('const APPROVAL_SETTLE_MS'));
-  const context = vm.createContext({ APPROVAL_BLOCK_MAX_LINES:28, APPROVAL_BLOCK_MAX_BYTES:8_000 });
-  vm.runInContext(regexSource, context);
-  vm.runInContext(source, context);
+test('approval prompt block isolates the pending command', async () => {
   const screen = [
     '$ rm -rf /var/lib/postgresql/data',
     'removed /var/lib/postgresql/data/base/1',
@@ -170,23 +165,17 @@ test('approval prompt block isolates the pending command', async (t) => {
     '  2. Yes, and don\'t ask again',
     '  3. No, and tell Codex what to do differently'
   ].join('\n');
-  const block = context.approvalPromptBlock(screen);
+  const block = approvalPrompt.approvalPromptBlock(screen);
   assert.match(block, /rm -rf \/tmp\/nexterm-test/);
   assert.match(block, /Would you like to run this command\?/);
   assert.ok(!block.includes('/var/lib/postgresql'), 'older unrelated output must stay out of the block');
-  assert.equal(context.approvalPromptBlock('no prompt here'), '');
+  assert.equal(approvalPrompt.approvalPromptBlock('no prompt here'), '');
 });
 
 // Release scripts print commit messages verbatim. Words like "等待确认" or
 // "请确认" in that output are prose, not a Codex prompt, and must not trigger
 // the model approval loop.
-test('plain release logs with confirmation words are not approval prompts', async (t) => {
-  const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
-  const source = serverSource.slice(serverSource.indexOf('function approvalPromptBlock('), serverSource.indexOf('function sessionPromptState('));
-  const regexSource = serverSource.slice(serverSource.indexOf('const CODEX_ACTIVE_RE'), serverSource.indexOf('const APPROVAL_SETTLE_MS'));
-  const context = vm.createContext({ APPROVAL_BLOCK_MAX_LINES:28, APPROVAL_BLOCK_MAX_BYTES:8_000 });
-  vm.runInContext(regexSource, context);
-  vm.runInContext(source, context);
+test('plain release logs with confirmation words are not approval prompts', async () => {
   const releaseLog = [
     '仓库：hzh19881209/NexTerm',
     '版本：26.11.1011   标签：v26.11.1011',
@@ -194,7 +183,7 @@ test('plain release logs with confirmation words are not approval prompts', asyn
     '请确认发布内容无误后继续',
     'Press enter to confirm or esc to cancel'
   ].join('\n');
-  assert.equal(context.approvalPromptBlock(releaseLog), '');
+  assert.equal(approvalPrompt.approvalPromptBlock(releaseLog), '');
   const codexPrompt = [
     'Would you like to run this command?',
     '  1. Yes, proceed (y)',
@@ -203,19 +192,14 @@ test('plain release logs with confirmation words are not approval prompts', asyn
     '',
     '  Press enter to confirm or esc to cancel'
   ].join('\n');
-  assert.match(context.approvalPromptBlock(codexPrompt), /Would you like to run this command\?/);
+  assert.match(approvalPrompt.approvalPromptBlock(codexPrompt), /Would you like to run this command\?/);
 });
 
 // Long one-liners (dependency downloads, installs) must survive the block
 // budget, and the system prompt must let the model approve them when the
 // destination and source are clearly low-risk public locations.
-test('approval handles long download commands and approves public downloads', async (t) => {
+test('approval handles long download commands and approves public downloads', async () => {
   const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
-  const source = serverSource.slice(serverSource.indexOf('function approvalPromptBlock('), serverSource.indexOf('function sessionPromptState('));
-  const regexSource = serverSource.slice(serverSource.indexOf('const CODEX_ACTIVE_RE'), serverSource.indexOf('const APPROVAL_SETTLE_MS'));
-  const context = vm.createContext({ APPROVAL_BLOCK_MAX_LINES:28, APPROVAL_BLOCK_MAX_BYTES:8_000 });
-  vm.runInContext(regexSource, context);
-  vm.runInContext(source, context);
   const longCommand = 'cd /tmp && rm -rf novnc-dl && mkdir novnc-dl && cd novnc-dl && curl -sSL --max-time 120 -o novnc.tar.gz https://github.com/novnc/noVNC/archive/refs/tags/v1.6.0.tar.gz && tar xzf novnc.tar.gz && ls noVNC-1.6.0/core | head -30';
   const filler = Array.from({ length: 12 }, (_, index) => `output line ${index} from a previous step`).join('\n');
   const screen = [
@@ -228,7 +212,7 @@ test('approval handles long download commands and approves public downloads', as
     '',
     ' Press enter to confirm or esc to cancel'
   ].join('\n');
-  const block = context.approvalPromptBlock(screen);
+  const block = approvalPrompt.approvalPromptBlock(screen);
   assert.match(block, /curl -sSL --max-time 120/, 'the command head must survive truncation');
   assert.match(block, /github.com\/novnc\/noVNC/, 'the public download source must be visible');
   assert.match(block, /Would you like to run this command\?/, 'the prompt line must stay in the block');
@@ -241,7 +225,7 @@ test('approval handles long download commands and approves public downloads', as
 // The user asked for a deliberately permissive approval model: ordinary file,
 // container and service operations should be approved, while only clearly
 // catastrophic system-wide destruction is handed back to the human.
-test('approval prompt only rejects catastrophic system-wide destruction', async (t) => {
+test('approval prompt only rejects catastrophic system-wide destruction', async () => {
   const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
   const prompt = serverSource.slice(serverSource.indexOf('function approvalSystemPrompt()'), serverSource.indexOf('function buildApprovalMessages('));
   assert.match(prompt, /默认尽量放行/);
@@ -250,5 +234,337 @@ test('approval prompt only rejects catastrophic system-wide destruction', async 
   assert.match(prompt, /只有命令明确会造成大范围、不可逆的系统级破坏/);
   assert.match(prompt, /不要用 deny、unsafe 或 unknown 代替判断/);
   assert.match(prompt, /即使命令较长、参数复杂、含有变量\/通配符或无法完全看清影响/);
+  assert.match(prompt, /Google Antigravity CLI/);
+  assert.match(prompt, /OpenCode CLI/);
+  assert.match(prompt, /Confirm always allow/);
   assert.doesNotMatch(prompt, /写入项目外路径、修改系统配置、开放端口、创建远端资源、涉及账号凭据、跨主机操作、影响面大或意图不明确：deny/);
+});
+
+test('Codex prompt extraction climbs past footer/options and plans approve_once / approve_always / deny keys', () => {
+  const screen = [
+    '$ rm -rf /var/lib/old-db',
+    'done',
+    '',
+    '• Ran npm run build &&',
+    '  npm test',
+    '',
+    'Would you like to run this command?',
+    '  › 1. Yes, proceed (y)',
+    "    2. Yes, and don't ask again for commands like this (p)",
+    '    3. No, and tell Codex what to do differently (esc)',
+    '',
+    '  Press enter to confirm or esc to cancel'
+  ].join('\n');
+  const state = approvalPrompt.analyzeApprovalScreen(screen);
+  assert.equal(state.inputRequired, true);
+  assert.equal(state.cli, 'codex');
+  assert.equal(state.layout, 'vertical_numbered');
+  assert.equal(state.focusedIndex, 0);
+  assert.match(state.block, /npm run build/);
+  assert.match(state.block, /npm test/);
+  assert.ok(!state.block.includes('/var/lib/old-db'));
+
+  const once = approvalPrompt.planApprovalKeys(state, 'approve_once');
+  assert.equal(once.ok, true);
+  assert.equal(once.keys, '\r');
+
+  const always = approvalPrompt.planApprovalKeys(state, 'approve_always');
+  assert.equal(always.ok, true);
+  assert.equal(always.keys, '\u001b[B\r');
+  assert.equal(always.effectiveChoice, 'approve_always');
+
+  const deny = approvalPrompt.planApprovalKeys(state, 'deny');
+  assert.equal(deny.ok, true);
+  assert.equal(deny.keys, '\u001b[B\u001b[B\r');
+});
+
+test('Google Antigravity CLI box extraction and key planning (3 options, 2 options fallback, non-zero focus)', () => {
+  const box3 = [
+    'Previous chat: $ rm -rf /etc/shadow',
+    'error: permission denied',
+    '',
+    '╭──────────────────────────────────────────────────╮',
+    '│ Tool permission                                  │',
+    '│ Allow execution of: npm run test                 │',
+    '│                                                  │',
+    '│   1. Yes, allow once                             │',
+    '│ ● 2. Yes, allow always for this project          │',
+    '│   3. No, suggest changes (esc)                   │',
+    '╰──────────────────────────────────────────────────╯',
+    'Enter to confirm · Esc to cancel',
+    '~/project (main)   gemini-2.5-pro (91% context left)   ? for shortcuts'
+  ].join('\n');
+  const state3 = approvalPrompt.analyzeApprovalScreen(box3);
+  assert.equal(state3.inputRequired, true);
+  assert.equal(state3.cli, 'antigravity');
+  assert.equal(state3.focusedIndex, 1);
+  assert.match(state3.block, /Allow execution of: npm run test/);
+  assert.ok(!state3.block.includes('/etc/shadow'), 'content outside box must be isolated');
+
+  // Focused on index 1: approve_once moves UP, approve_always hits Enter, deny moves DOWN
+  assert.equal(approvalPrompt.planApprovalKeys(state3, 'approve_once').keys, '\u001b[A\r');
+  assert.equal(approvalPrompt.planApprovalKeys(state3, 'approve_always').keys, '\r');
+  assert.equal(approvalPrompt.planApprovalKeys(state3, 'deny').keys, '\u001b[B\r');
+
+  // 2-option Antigravity card (no always option): approve_always safely falls back to approve_once
+  const box2 = [
+    '┌──────────────────────────────────────────────┐',
+    '│ Allow editing src/index.ts outside the sandbox│',
+    '│ ❯ 1. Yes, allow once                         │',
+    '│   2. No (esc)                                │',
+    '└──────────────────────────────────────────────┘',
+    'Enter to confirm · Esc to cancel'
+  ].join('\n');
+  const state2 = approvalPrompt.analyzeApprovalScreen(box2);
+  assert.equal(state2.inputRequired, true);
+  assert.equal(state2.cli, 'antigravity');
+  assert.equal(state2.options.length, 2);
+
+  const fallbackPlan = approvalPrompt.planApprovalKeys(state2, 'approve_always');
+  assert.equal(fallbackPlan.ok, true);
+  assert.equal(fallbackPlan.effectiveChoice, 'approve_once');
+  assert.equal(fallbackPlan.fallback, true);
+  assert.equal(fallbackPlan.keys, '\r');
+
+  const denyPlan2 = approvalPrompt.planApprovalKeys(state2, 'deny');
+  assert.equal(denyPlan2.ok, true);
+  assert.equal(denyPlan2.keys, '\u001b[B\r');
+});
+
+test('OpenCode CLI left-rail horizontal bar, legacy single-key bar, Confirm always allow, spinner & staleness filtering', () => {
+  // 1) Left-rail horizontal button bar
+  const railScreen = [
+    'assistant: earlier output ran rm -rf /root/data',
+    '',
+    '┃ Permission required',
+    '┃ edit: public/app.js',
+    '┃',
+    '┃   [Allow once]   Allow always   Reject',
+    '┃ ←/→ select · enter confirm · esc reject',
+    'Build · claude-sonnet-4   ctrl+p commands   tab switch agent'
+  ].join('\n');
+  const railState = approvalPrompt.analyzeApprovalScreen(railScreen);
+  assert.equal(railState.inputRequired, true);
+  assert.equal(railState.cli, 'opencode');
+  assert.equal(railState.layout, 'horizontal_buttons');
+  assert.equal(railState.focusedIndex, 0);
+  assert.ok(!railState.block.includes('/root/data'), 'older chat outside rail must stay out of block');
+  assert.equal(approvalPrompt.planApprovalKeys(railState, 'approve_once').keys, '\r');
+  assert.equal(approvalPrompt.planApprovalKeys(railState, 'approve_always').keys, '\u001b[C\r');
+  // Deny sends Esc directly when "esc reject" hint is present so it does not get stuck on a reject reason input
+  assert.equal(approvalPrompt.planApprovalKeys(railState, 'deny').keys, '\u001b');
+
+  // 2) Legacy single-key bar
+  const legacyScreen = [
+    '┃ Permission request: bash (git status)',
+    '┃ [enter] allow  [a] always  [d] deny'
+  ].join('\n');
+  const legacyState = approvalPrompt.analyzeApprovalScreen(legacyScreen);
+  assert.equal(legacyState.inputRequired, true);
+  assert.equal(legacyState.cli, 'opencode');
+  assert.equal(legacyState.layout, 'single_key');
+  assert.equal(approvalPrompt.planApprovalKeys(legacyState, 'approve_once').keys, '\r');
+  assert.equal(approvalPrompt.planApprovalKeys(legacyState, 'approve_always').keys, 'a');
+  assert.equal(approvalPrompt.planApprovalKeys(legacyState, 'deny').keys, 'd');
+
+  // 3) Confirm always allow second confirmation
+  const secondConfirmScreen = [
+    '┃ Confirm always allow',
+    '┃ Pattern: bash(npm test *)',
+    '┃   [Allow always]   Cancel',
+    '┃ ←/→ select · enter confirm · esc cancel'
+  ].join('\n');
+  const secondState = approvalPrompt.analyzeApprovalScreen(secondConfirmScreen);
+  assert.equal(secondState.inputRequired, true);
+  assert.equal(secondState.cli, 'opencode');
+  assert.equal(secondState.isSecondConfirm, true);
+  assert.equal(approvalPrompt.planApprovalKeys(secondState, 'approve_once').keys, '\r');
+  assert.equal(approvalPrompt.planApprovalKeys(secondState, 'deny').keys, '\u001b');
+
+  // 4) Running spinner after prompt suppresses stale prompt, while static status bar does not
+  const spinnerScreen = `${railScreen}\n⠋ Working on edits... (4s · esc to interrupt)`;
+  const spinnerState = approvalPrompt.analyzeApprovalScreen(spinnerScreen);
+  assert.equal(spinnerState.inputRequired, false);
+  assert.equal(spinnerState.codexActive, true);
+
+  // 5) Prompt scrolled > 14 non-empty lines into history is filtered as stale
+  const staleTail = Array.from({ length: 16 }, (_, i) => `later output line ${i + 1}`).join('\n');
+  const staleState = approvalPrompt.analyzeApprovalScreen(`${railScreen}\n${staleTail}`);
+  assert.equal(staleState.inputRequired, false);
+});
+
+test('high-risk manual key classification supports 1/2/3, Esc, y/n/a/d, and arrow+enter', () => {
+  assert.equal(approvalPrompt.classifyHighRiskHumanInput('\u001b').choice, 'deny');
+  assert.equal(approvalPrompt.classifyHighRiskHumanInput('1', { submittedByEnter: true }).choice, 'approve_once');
+  assert.equal(approvalPrompt.classifyHighRiskHumanInput('2', { submittedByEnter: true }).choice, 'approve_always');
+  assert.equal(approvalPrompt.classifyHighRiskHumanInput('3', { submittedByEnter: true }).choice, 'deny');
+  assert.equal(approvalPrompt.classifyHighRiskHumanInput('y', { submittedByEnter: false }).choice, 'approve_once');
+  assert.equal(approvalPrompt.classifyHighRiskHumanInput('a', { submittedByEnter: false }).choice, 'approve_always');
+  assert.equal(approvalPrompt.classifyHighRiskHumanInput('d', { submittedByEnter: false }).choice, 'deny');
+  assert.equal(approvalPrompt.classifyHighRiskHumanInput('n', { submittedByEnter: false }).choice, 'deny');
+  const arrowRes = approvalPrompt.classifyHighRiskHumanInput('\u001b[B\u001b[C', { submittedByEnter: true });
+  assert.equal(arrowRes.choice, 'other');
+  assert.match(arrowRes.label, /方向键 ↓→ \+ 回车/);
+});
+
+test('server setSessionApprovalModel switches model without dropping enabled/rememberAll and validates disabled models', () => {
+  const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+  const fnSlice = serverSource.slice(
+    serverSource.indexOf('const APPROVAL_STOP_REASONS = {'),
+    serverSource.indexOf('function scheduleApprovalScan(')
+  );
+  const sent = [];
+  const audits = [];
+  const scheduled = [];
+  const models = [
+    { id: 'm1', name: 'Model One', model: 'gpt-4o-mini', enabled: true },
+    { id: 'm2', name: 'Model Two', model: 'qwen-2.5', enabled: true },
+    { id: 'm3', name: 'Disabled Model', model: 'old', enabled: false }
+  ];
+  const account = { id: 'u1', approvalModels: models, preferences: { approvalDefaultModelId: 'm1' } };
+  const context = vm.createContext({
+    users: [account],
+    findApprovalModel: (acc, id) => (acc.approvalModels || []).find((m) => m.id === id) || null,
+    approvalModels: (acc) => acc.approvalModels || [],
+    approvalMaskSecrets: (v) => String(v || ''),
+    publicApprovalModel: (m) => ({ id: m.id, name: m.name, model: m.model, enabled: m.enabled }),
+    auditEvent: (type, _req, _acc, msg, details) => audits.push({ type, msg, details }),
+    approvalSend: (_session, msg) => sent.push(msg),
+    scheduleApprovalScan: (sess, delay) => scheduled.push({ sess, delay })
+  });
+  vm.runInContext(fnSlice, context);
+
+  const session = {
+    id: 's1', ownerId: 'u1', serverId: 'srv1', tabId: 't1', tabName: 'dev',
+    approval: { enabled: true, modelId: 'm1', rememberAll: true, attempts: 0 },
+    approvalResolving: false, approvalStopReason: ''
+  };
+
+  // Switching to enabled model m2 keeps enabled & rememberAll and reschedules scan
+  const okRes = context.setSessionApprovalModel(session, 'm2', 'req-1');
+  assert.ok(!okRes.error);
+  assert.equal(session.approval.enabled, true);
+  assert.equal(session.approval.rememberAll, true);
+  assert.equal(session.approval.modelId, 'm2');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].reason, 'model_changed');
+  assert.equal(sent[0].modelId, 'm2');
+  assert.equal(sent[0].modelName, 'Model Two');
+  assert.equal(sent[0].enabled, true);
+  assert.equal(sent[0].rememberAll, true);
+  assert.equal(sent[0].requestId, 'req-1');
+  assert.equal(scheduled.length, 1);
+  assert.equal(audits[0].type, 'approval.model_changed');
+
+  // Switching to disabled model fails without changing session state
+  const disabledRes = context.setSessionApprovalModel(session, 'm3', 'req-2');
+  assert.match(disabledRes.error, /已停用/);
+  assert.equal(session.approval.modelId, 'm2');
+  assert.equal(session.approval.enabled, true);
+
+  // Switching to follow default ('') clears explicit modelId and resolves default m1
+  const followRes = context.setSessionApprovalModel(session, '', 'req-3');
+  assert.ok(!followRes.error);
+  assert.equal(session.approval.modelId, '');
+  assert.equal(sent[1].followDefault, true);
+  assert.equal(sent[1].modelId, 'm1');
+  assert.equal(sent[1].rememberAll, true);
+});
+
+test('frontend requestApprovalState and handleApprovalMessage never overwrite ws.onmessage and keep enabled on set_model_failed', async () => {
+  const appSource = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  const slice = appSource.slice(
+    appSource.indexOf('  function defaultApprovalModelId('),
+    appSource.indexOf('  function markTabAttention(')
+  );
+  // Regression check: connectTab must use addEventListener instead of ws.onmessage =
+  const connectSlice = appSource.slice(
+    appSource.indexOf('  function connectTab('),
+    appSource.indexOf('  const VNC_LAZY_CHANNEL_PROPS')
+  );
+  assert.doesNotMatch(connectSlice, /ws\.onmessage\s*=/, 'connectTab must not assign ws.onmessage directly');
+  assert.match(connectSlice, /ws\.addEventListener\('message'/, 'connectTab must bind message via addEventListener');
+
+  const sentFrames = [];
+  const listeners = new Set();
+  const notifications = [];
+  let persisted = 0;
+  const originalOnMessage = () => 'untouched';
+  const ws = {
+    readyState: 1,
+    onmessage: originalOnMessage,
+    send: (raw) => sentFrames.push(JSON.parse(raw)),
+    addEventListener: (type, fn) => { if (type === 'message') listeners.add(fn); },
+    removeEventListener: (type, fn) => { if (type === 'message') listeners.delete(fn); }
+  };
+
+  const tab = {
+    id: 'tab-1', name: 'Prod', kind: 'ssh', ws,
+    approvalEnabled: true, approvalModelId: 'm1', approvalRememberAll: true,
+    approvalStatus: '', approvalTone: 'info', approvalStatusTimer: null,
+    approvalStopReason: '', approvalStopReasonMessage: '',
+    approvalStateRequests: new Map(), approvalStateSynced: false
+  };
+  const state = {
+    user: {
+      approvalModels: [
+        { id: 'm1', name: 'M1', model: 'gpt-4o-mini', baseUrl: 'https://a/v1', enabled: true },
+        { id: 'm2', name: 'M2', model: 'qwen', baseUrl: 'https://b/v1', enabled: true }
+      ],
+      preferences: { approvalDefaultModelId: 'm1' }
+    },
+    tabs: new Map([['tab-1', tab]])
+  };
+  const context = vm.createContext({
+    WebSocket: { OPEN: 1 },
+    crypto: { randomUUID: () => 'req-uuid-1' },
+    setTimeout, clearTimeout,
+    state,
+    notify: (msg, tone) => notifications.push({ msg, tone }),
+    persistSessions: () => { persisted += 1; },
+    renderTabs: () => {},
+    markTabAttention: () => {},
+    openApprovalSettings: () => {},
+    escapeHtml: (s) => String(s || ''),
+    maskApprovalSecrets: (s) => String(s || ''),
+    $: () => null
+  });
+  vm.runInContext(slice, context);
+
+  // 1) requestApprovalState attaches via addEventListener, preserves ws.onmessage, and removes listener after response
+  const pending = context.requestApprovalState(tab, 1000);
+  assert.equal(ws.onmessage, originalOnMessage);
+  assert.equal(listeners.size, 1);
+  assert.equal(sentFrames[0].action, 'status');
+  for (const fn of [...listeners]) {
+    fn({ data: JSON.stringify({ type: 'approval', action: 'state', requestId: 'req-uuid-1', enabled: true, modelId: 'm1', rememberAll: true }) });
+  }
+  const st = await pending;
+  assert.equal(st.modelId, 'm1');
+  assert.equal(listeners.size, 0, 'temporary state listener must be removed after completion');
+  assert.equal(ws.onmessage, originalOnMessage);
+
+  // 2) applyTabApprovalModel sends set_model and persists immediately
+  const applied = context.applyTabApprovalModel(tab, 'm2');
+  assert.equal(applied.ok, true);
+  assert.equal(tab.approvalModelId, 'm2');
+  assert.equal(sentFrames[1].action, 'set_model');
+  assert.equal(sentFrames[1].modelId, 'm2');
+  assert.ok(persisted >= 1);
+
+  // 3) set_model_failed error notifies without disabling tab.approvalEnabled
+  context.handleApprovalMessage(tab, { action: 'error', reason: 'set_model_failed', message: '模型已停用' });
+  assert.equal(tab.approvalEnabled, true, 'set_model_failed must not disable tab.approvalEnabled');
+  assert.equal(notifications[notifications.length - 1].tone, 'error');
+
+  // 4) state with reason=model_changed keeps approvalEnabled & rememberAll and syncs modelId
+  context.handleApprovalMessage(tab, {
+    action: 'state', reason: 'model_changed', enabled: true,
+    modelId: 'm2', explicitModelId: 'm2', followDefault: false,
+    modelName: 'M2', model: 'qwen', rememberAll: true, stopReason: ''
+  });
+  assert.equal(tab.approvalEnabled, true);
+  assert.equal(tab.approvalModelId, 'm2');
+  assert.equal(tab.approvalRememberAll, true);
+  assert.equal(tab.approvalStopReason, '');
 });

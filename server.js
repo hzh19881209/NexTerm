@@ -10,6 +10,7 @@ const { WebSocketServer } = require('ws');
 const { Client: SshClient } = require('ssh2');
 const SftpClient = require('ssh2-sftp-client');
 const { TerminalScreen } = require('./lib/terminal-screen');
+const approvalPrompt = require('./lib/approval-prompt');
 
 const PORT = Number(process.env.PORT || 3000);
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
@@ -673,28 +674,32 @@ function resolveHighRiskEntry(account, promptKey, choice, label, reason) {
 }
 function approvalSystemPrompt() {
   return [
-    '你是一个终端命令审批助手。用户在浏览器里的 SSH 终端中运行 Codex 等 AI CLI，CLI 弹出了确认提示，并给出了终端画面片段。',
+    '你是一个终端命令审批助手。用户在浏览器里的 SSH 终端中运行 Codex CLI、Google Antigravity CLI（agy / Gemini CLI）、OpenCode CLI（opencode）等 AI CLI，CLI 弹出了确认提示，并给出了终端画面片段。',
     '你要判断应当按下哪个选项，只能输出一个 JSON 对象，不要输出任何解释文字或 Markdown。',
     'JSON 字段：choice、risk、reason。',
     'choice 只能是以下五个值之一：',
-    'approve_once = 选择 1（Yes, proceed / 仅本次批准）。',
-    'approve_always = 选择 2（Yes, and don\'t ask again / 不再询问）。',
-    'deny = 选择 3（No, and tell the agent what to do differently / 拒绝）。',
-    'unsafe = 命令明显危险或破坏性，必须交回人工，绝不批准。',
+    'approve_once = 仅本次批准（如 1. Yes, proceed / 1. Yes, allow once / Allow once / 二次确认中的确认）。',
+    'approve_always = 本次及同类不再询问（如 2. Yes, and don\'t ask again / 2. Yes, allow always / Allow always）。',
+    'deny = 拒绝或取消（如 3. No, ... / Reject / Esc 取消 / 二次确认中的取消）。',
+    'unsafe = 命令或操作明显危险或破坏性，必须交回人工，绝不批准。',
     'unknown = 终端片段不足以判断，交回人工。',
     'risk 只能是 low、medium、high、critical。reason 用一句简短中文说明理由。',
+    '不同 CLI 提示说明：',
+    '- Codex CLI：常见为 Shell 命令执行确认（1/2/3 纵向列表）或问答菜单。',
+    '- Google Antigravity CLI（agy / Gemini CLI）：常见为边框卡片内的工具权限提示，涵盖命令执行、文件编辑/创建/修改/删除/读取（Allow editing/writing/creating/modifying/deleting/reading/running、Apply this/these change(s)?、Tool permission）以及沙箱外执行（Bypass sandbox / outside the sandbox）。项目内常规文件编辑、构建、测试、沙箱外本地开发命令默认按 approve_once 放行，仅命中第 4 条系统级灾难时才 unsafe/deny。',
+    '- OpenCode CLI（opencode）：常见为左侧竖轨或边框内的 Permission required / Permission request（涵盖 bash、edit、write、read 等工具的横向按钮栏 Allow once / Allow always / Reject 或旧版单键栏 [enter] allow / [a] always / [d] deny），以及 Confirm always allow（永久放行二次确认）。遇到 Confirm always allow 二次确认时，请根据弹窗中显示的放行规则范围判断：范围明确且低风险则用 approve_once 确认，范围过宽或不希望永久放行则用 deny 取消。',
     '判定方法（必须按此顺序，先定作用对象，再看命令名）：',
     '1. 命令名本身不是结论，只是触发词。rm、rm -rf、dd、chmod -R、kill、truncate、docker、systemctl、pkill 等出现在画面里时，先看它作用的具体路径或对象，再决定；绝不能只因为画面里出现这些词就判 unsafe。',
-    '2. 默认尽量放行：只要片段里是可执行的常规操作，就优先 approve_once，risk 写 low 或 medium。不要因为命令会删除文件、操作容器/服务/数据库、使用 sudo、联网、涉及权限、凭据或远端而拒绝。',
+    '2. 默认尽量放行：只要片段里是可执行的常规操作（含常规命令执行、项目内 edit/write 文件改动、沙箱外常规开发操作），就优先 approve_once，risk 写 low 或 medium。不要因为命令会删除文件、操作容器/服务/数据库、使用 sudo、联网、脱离沙箱、涉及权限、凭据或远端而拒绝。',
     '3. 删除或清理某个具体目录中的文件属于普通操作，用 approve_once：包括项目目录、构建/缓存目录、临时目录、数据库/备份目录、某个容器，以及某个具体用户目录中的内容（例如 rm -rf /tmp/x、rm -rf /app/data/cache、docker rm/rmi）。即使删除范围较大，只要不是第 4 条的整个系统关键路径，也不要拒绝。',
     '4. 只有命令明确会造成大范围、不可逆的系统级破坏时才用 unsafe 或 deny，交回人工。仅限：删除 / 或 /*、整个根文件系统；删除 /etc、/usr、/bin、/sbin、/boot、/lib、/var/lib、整个 /home 或 /root 等关键系统路径；mkfs、wipefs，或用 dd 直接覆写系统盘/块设备；其他明确会让系统整体无法启动或整台主机数据全毁的操作。',
     '5. 除第 4 条外一律 approve_once，不要 deny 或 unsafe。docker rm/rmi、docker compose down/stop/restart、systemctl stop/restart、kill/pkill、git reset --hard、git push --force、清空日志、修改配置或删除具体业务数据都按本条放行；risk 按影响范围写 low 或 medium，不能为了提高警惕写成 high/critical。',
     '6. 即使命令较长、参数复杂、含有变量/通配符或无法完全看清影响，只要没有明确指向第 4 条的系统级灾难，就用 approve_once；不要用 deny、unsafe 或 unknown 代替判断。',
     '6a. 为完成当前开发任务而联网获取公开软件或依赖属于正常开发操作，不因“来自外部”而拒绝：用 curl/wget/git clone 从 GitHub、官方镜像、公共包仓库等可识别的公开地址下载源码、发行包或依赖，npm/pip/apt 等包管理器安装，git pull/checkout 拉取远端分支，以及为本地构建或临时验证而 docker pull 公开镜像：approve_once（risk low 或 medium）。',
     '6b. curl 或 wget 的响应直接管道给解释器执行（curl|sh、wget|sh）、下载脚本/二进制后直接运行也默认 approve_once；只有命令本身明确对第 4 条的关键系统路径执行不可逆破坏时才 unsafe。',
-    '7. 只读或低风险操作：查看文件、grep/rg、ls、git status/diff/log、编译构建、跑单元测试、格式化、读取日志、创建项目内普通文件、常规开发命令：approve_once。',
+    '7. 只读或低风险操作：查看文件、grep/rg、ls、git status/diff/log、编译构建、跑单元测试、格式化、读取日志、创建/编辑项目内普通文件、常规开发命令：approve_once。',
     '8. 只有当同一类低风险操作在片段中反复出现、且明显是重复的同一动作时，才用 approve_always。默认优先 approve_once。',
-    '9. 只有片段里完全没有待确认命令，或提示已被新的画面覆盖：unknown。命令不常见、复杂、有潜在风险或部分参数看不清都不算 unknown。',
+    '9. 只有片段里完全没有待确认命令或工具操作，或提示已被新的画面覆盖：unknown。命令不常见、复杂、有潜在风险或部分参数看不清都不算 unknown。',
     '10. 下载、拉取、安装动作本身不升级 risk：按第 6a/6b 条分类后，常规联网操作 risk 写 low 或 medium。',
     '11. 长命令会被终端折行或截断：只要没有明确证据指向第 4 条的系统级灾难，就不要因为命令被截断、包含多个步骤或目标不够清楚而改判 deny、unsafe 或 unknown。',
     'reason 里写清被删除或被修改的具体路径。默认选择 approve_once；只有能明确认定第 4 条的灾难性破坏时才拒绝。'
@@ -1621,6 +1626,10 @@ app.use((req, res, next) => {
   if (req.method === 'GET' && req.path !== '/' && (req.path.endsWith('.js') || req.path.endsWith('.css'))) res.setHeader('Cache-Control', 'no-store');
   next();
 });
+app.get('/approval-prompt.js', (_req, res) => {
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.sendFile(path.join(__dirname, 'lib', 'approval-prompt.js'));
+});
 app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
 app.get('*', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
@@ -1725,10 +1734,14 @@ function rememberOutput(session, data) {
       session.approvalHumanGoneFrames = (session.approvalHumanGoneFrames || 0) + 1;
       if (session.approvalHumanGoneFrames >= 3) {
         const account = users.find((item) => item.id === session.ownerId);
-        const userTyped = String(session.highRiskInput || '').trim();
-        const hadUserInput = userTyped.length > 0;
-        const resolvedChoice = hadUserInput ? 'other' : '';
-        const resolvedLabel = hadUserInput ? `按键 ${userTyped.replace(/\x1b\[[A-Za-z]/g, '↑↓←→').replace(/\s+/g, ' ').trim()}` : '提示已消失';
+        const rawTyped = String(session.highRiskInput || '');
+        const classified = rawTyped ? approvalPrompt.classifyHighRiskHumanInput(rawTyped, { submittedByEnter: false }) : null;
+        const userTyped = rawTyped.trim();
+        const hadUserInput = Boolean(classified || userTyped.length > 0);
+        const resolvedChoice = classified ? classified.choice : (hadUserInput ? 'other' : '');
+        const resolvedLabel = classified
+          ? classified.label
+          : (hadUserInput ? `按键 ${userTyped.replace(/\x1b\[[A-Za-z]/g, '↑↓←→').replace(/\s+/g, ' ').trim()}` : '提示已消失');
         const resolvedReason = hadUserInput ? '用户在终端中操作后提示消失' : '用户未在终端选择，提示已消失';
         resolveHighRiskEntry(account, session.approvalHighRiskPrompt.promptKey, resolvedChoice, resolvedLabel, resolvedReason);
         auditEvent(hadUserInput ? 'approval.high_risk_resolved' : 'approval.high_risk_unresolved', null, account || null, hadUserInput ? `高危提示人工处理：${resolvedLabel}` : '提示已消失：用户未选择', { sessionId:session.id, promptKey:session.approvalHighRiskPrompt.promptKey, choice: resolvedChoice });
@@ -1744,28 +1757,17 @@ function rememberOutput(session, data) {
 }
 // --- AI approval assistant: server-side prompt detection --------------------
 // The headless screen already mirrors every PTY byte, so approval decisions work
-// even while the browser is closed. Patterns mirror the client-side matchers in
-// public/app.js; keep both in sync.
-const CODEX_ACTIVE_RE = /(?:^|\n)\s*[•●]\s+.+\(\s*\d+(?:s|m|h).*?esc\s+to\s+interr/i;
-const CODEX_IDLE_RE = /(?:^|\n)\s*›\s*Ask Codex to do anything\s*(?:\n|$)/i;
-const CODEX_COMPLETE_RE = /(?:^|\n)\s*[─━-]+\s*Worked for\s+\d[^\n]*/i;
-// A real Codex prompt always carries its structured menu or question UI.
-// Ordinary command output can legitimately contain "请确认" / "等待确认" (for
-// example, GitHub release notes), so generic confirmation words must never be
-// enough to start the approval loop.
-const CODEX_APPROVAL_MENU_RE = /(?:^|\n)\s*(?:›\s*)?1\.\s*Yes,\s*proceed\b[\s\S]{0,2000}?(?:(?:^|\n)\s*(?:›\s*)?[23]\.\s*(?:Yes,|No,)|(?:^|\n)\s*Press enter to confirm or esc to cancel)/i;
-const CODEX_QUESTION_RE = /(?:^|\n)\s*Question\s+\d+\/\d+\s+\(\d+\s+unanswered\)[\s\S]{0,2000}?(?:^|\n)\s*enter to submit answer/i;
-const INPUT_REQUIRED_RE = /(?:Would you like to (?:run|apply|execute)|Press enter to confirm or esc to|Question\s+\d+\/\d+\s+\(\d+\s+unanswered\)|enter to submit answer|needs your approval|Approval requested|main needs input)/i;
+// even while the browser is closed. Prompt detection, block extraction, and key
+// planning live in lib/approval-prompt.js (shared with the browser).
 const APPROVAL_SETTLE_MS = 450;
 const APPROVAL_STABLE_FRAMES = 2;
 const APPROVAL_MAX_ATTEMPTS = 3;
-// A small model judging a 48-line TUI dump latches onto command names it sees
-// anywhere on screen. Hand it the pending prompt block on its own instead.
-// Codex wraps long commands across many rows (its "don't ask again" option
-// repeats the whole prefix), so the block budget must survive a full download
-// or install one-liner; truncate tail-first to keep the command head readable.
-const APPROVAL_BLOCK_MAX_LINES = 28;
-const APPROVAL_BLOCK_MAX_BYTES = 8_000;
+const APPROVAL_SAME_PROMPT_MAX_KEYS = 2;
+const APPROVAL_CLI_LABELS = {
+  codex: 'Codex CLI',
+  antigravity: 'Google Antigravity CLI',
+  opencode: 'OpenCode CLI'
+};
 
 function screenTailText(session, maxLines = 48) {
   const screen = session?.screen;
@@ -1785,50 +1787,12 @@ function screenTailText(session, maxLines = 48) {
   }
   return lines.slice(-maxLines).join('\n');
 }
-function lastPatternIndex(text, pattern) {
-  const global = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`);
-  let match; let index = -1;
-  while ((match = global.exec(text))) { index = match.index; if (!match[0]) global.lastIndex += 1; }
-  return index;
-}
-// The pending prompt plus the command it is asking to run. Codex prints the
-// command right above the confirmation line, but a long one wraps across
-// several screen lines, so the block walks backwards until the shell prompt
-// that issued it. Without this the model only sees a truncated tail and has to
-// guess which paths a delete touches.
 function approvalPromptBlock(text) {
-  const screenText = String(text || '');
-  if (!CODEX_APPROVAL_MENU_RE.test(screenText) && !CODEX_QUESTION_RE.test(screenText)) return '';
-  const lines = screenText.split('\n');
-  const anchor = lines.reduce((found, line, index) => (INPUT_REQUIRED_RE.test(line) ? index : found), -1);
-  if (anchor < 0) return '';
-  let start = anchor;
-  // Codex separates the action line from the menu with a blank line, and long
-  // commands wrap over several rows, so blanks are skipped until the line that
-  // starts the action (a shell prompt or a known command) is found.
-  for (let index = anchor - 1; index >= 0 && anchor - index <= APPROVAL_BLOCK_MAX_LINES; index -= 1) {
-    const line = lines[index];
-    if (!line.trim()) continue;
-    // Continuation rows are indented; anything flush-left (a `$` prompt, a `•`
-    // action line, a bare command) begins the block.
-    if (!/^\s+\S/.test(line)) { start = index; break; }
-    start = index;
-  }
-  const block = lines.slice(start, Math.min(lines.length, anchor + APPROVAL_BLOCK_MAX_LINES)).join('\n').trim();
-  if (block.length <= APPROVAL_BLOCK_MAX_BYTES) return block;
-  return `…（已截断）${block.slice(block.length - APPROVAL_BLOCK_MAX_BYTES)}`;
+  return approvalPrompt.approvalPromptBlock(text);
 }
 function sessionPromptState(session) {
   const text = screenTailText(session);
-  if (!CODEX_APPROVAL_MENU_RE.test(text) && !CODEX_QUESTION_RE.test(text)) return { inputRequired:false, screen:text, block:'' };
-  const input = lastPatternIndex(text, INPUT_REQUIRED_RE);
-  if (input < 0) return { inputRequired:false, screen:text, block:'' };
-  const active = lastPatternIndex(text, CODEX_ACTIVE_RE);
-  const idle = lastPatternIndex(text, CODEX_IDLE_RE);
-  const complete = lastPatternIndex(text, CODEX_COMPLETE_RE);
-  // A newer Working/idle frame means the prompt was redrawn away.
-  if (active > input || idle > Math.max(input, complete)) return { inputRequired:false, screen:text, block:'' };
-  return { inputRequired:true, screen:text, block:approvalPromptBlock(text) };
+  return approvalPrompt.analyzeApprovalScreen(text);
 }
 function approvalSend(session, message) { sendSession(session, { type:'approval', ...message }); }
 function approvalWriteKeys(session, keys, label) {
@@ -1843,31 +1807,46 @@ function approvalWriteKeys(session, keys, label) {
 // The key is the internal code; the value tells the user *why* it stopped, so
 // a silent stop (e.g. "the model refused") is never a mystery again.
 const APPROVAL_STOP_REASONS = {
-  deny: '模型判定为「拒绝」，已停止自动审批并交回人工，请在终端中自行选择（按 1/2/3 等）。',
+  deny: '模型判定为「拒绝」，已停止自动审批并交回人工，请在终端中自行选择（按 1/2/3、Esc 或方向键+回车）。',
   unsafe: '模型判定该操作为高危/危险，已停止自动审批并交回人工，请在终端手动选择。',
   unknown: '模型无法判断该操作是否安全，已停止自动审批并交回人工处理。',
   model_error: '审批模型调用失败（网络/超时/返回内容无法解析），重试达到上限后已停止，已交回人工处理。',
   no_model: '未配置可用的审批模型，已停止自动审批。请先在「设置 → 自动审批模型」中配置。',
   rate_limited: '审批模型调用过于频繁，触发限流保护，已暂停并交回人工处理。',
   upstream_failures: '审批模型连续多次调用失败，已暂停自动审批进入冷却保护，请稍后重试。',
+  key_no_effect: '连续自动按键后确认提示仍未消失，为避免死循环已停止自动审批并交回人工处理。',
   write_failed: '向终端写入按键失败（终端可能已断开），已停止自动审批。',
+  account_missing: '账户信息不可用，已停止自动审批。',
   client_disabled: '已按你的操作关闭自动审批。',
   stopped: '自动审批已停止。'
 };
 function approvalStopReasonLabel(reason) {
   return APPROVAL_STOP_REASONS[reason] || '自动审批已停止，已交回人工处理。';
 }
+function findEnabledApprovalModel(account, modelId) {
+  if (!modelId) return null;
+  const model = findApprovalModel(account, modelId);
+  return model && model.enabled !== false ? model : null;
+}
 // The effective model for a session: the explicitly chosen one, falling back
 // to the user's current default so preference changes apply to already-open
 // terminals immediately (per-evaluation resolution, no re-connection needed).
-function resolveSessionApprovalModel(session, explicitModelId = '') {
+function resolveSessionApprovalModel(session, explicitModelId = undefined) {
   const account = users.find((item) => item.id === session.ownerId) || {};
-  if (explicitModelId) {
-    const model = findApprovalModel(account, explicitModelId);
-    if (model) return model;
+  if (explicitModelId !== undefined && explicitModelId !== null) {
+    const requested = String(explicitModelId);
+    if (requested) {
+      const model = findEnabledApprovalModel(account, requested);
+      if (model) return model;
+    } else {
+      // Explicit empty string means "follow account default"
+      return findEnabledApprovalModel(account, String(account.preferences?.approvalDefaultModelId || ''))
+        || approvalModels(account).find((item) => item.enabled !== false)
+        || null;
+    }
   }
-  return findApprovalModel(account, session.approval?.modelId)
-    || findApprovalModel(account, String(account.preferences?.approvalDefaultModelId || ''))
+  return findEnabledApprovalModel(account, session.approval?.modelId)
+    || findEnabledApprovalModel(account, String(account.preferences?.approvalDefaultModelId || ''))
     || approvalModels(account).find((item) => item.enabled !== false)
     || null;
 }
@@ -1881,6 +1860,8 @@ function stopSessionApproval(session, reason = 'stopped') {
   session.approvalFrames = 0;
   session.approvalLastScreen = '';
   session.approvalResolving = false;
+  session.approvalLastActedKey = '';
+  session.approvalSamePromptCount = 0;
   // A high-risk / deny prompt is still waiting on the human, so keep the
   // terminal key watcher armed: record whichever menu option the user actually
   // presses (or mark it resolved later when the prompt disappears). Do not
@@ -1889,22 +1870,64 @@ function stopSessionApproval(session, reason = 'stopped') {
     const stopAccount = users.find((item) => item.id === session.ownerId);
     auditEvent('approval.stopped', null, stopAccount || null, `自动审批已停止：${approvalStopReasonLabel(reason)}`, { sessionId: session.id, serverId: session.serverId, reason });
   }
-  approvalSend(session, { action:'state', enabled:false, reason, message: approvalStopReasonLabel(reason) });
+  approvalSend(session, approvalStateMessage(session, '', { reason, message: approvalStopReasonLabel(reason) }));
 }
-function approvalStateMessage(session, requestId = '') {
-  const account = users.find((item) => item.id === session.ownerId) || {};
+function approvalStateMessage(session, requestId = '', overrides = {}) {
   const model = resolveSessionApprovalModel(session);
+  const explicitModelId = String(session.approval?.modelId || '');
   const stopReason = String(session.approvalStopReason || '');
+  const reason = overrides.reason !== undefined ? String(overrides.reason || '') : stopReason;
+  const messageText = overrides.message !== undefined ? String(overrides.message || '') : (stopReason ? approvalStopReasonLabel(stopReason) : '');
   const message = {
     type:'approval', action:'state', enabled:Boolean(session.approval?.enabled),
     modelId:model?.id || '',
+    explicitModelId,
+    followDefault:!explicitModelId,
     modelName:model ? approvalMaskSecrets(model.name) : '',
     model:model ? approvalMaskSecrets(model.model) : '',
     rememberAll:Boolean(session.approval?.rememberAll), stopReason,
-    reason:stopReason, message:stopReason ? approvalStopReasonLabel(stopReason) : ''
+    reason, message:messageText
   };
   if (requestId) message.requestId = requestId;
   return message;
+}
+function setSessionApprovalModel(session, requestedModelId, requestId = '') {
+  const account = users.find((item) => item.id === session.ownerId);
+  if (!account) return { error:'账户不存在' };
+  const rawModelId = String(requestedModelId || '').trim();
+  let targetModel = null;
+  if (rawModelId) {
+    const found = findApprovalModel(account, rawModelId);
+    if (!found) return { error:'所选审批模型不存在' };
+    if (found.enabled === false) return { error:`审批模型「${approvalMaskSecrets(found.name)}」已停用，请先启用后再选择` };
+    targetModel = found;
+  } else {
+    targetModel = resolveSessionApprovalModel(session, '');
+    if (session.approval?.enabled && !targetModel) {
+      return { error:'没有可用的默认审批模型，请先在设置中启用至少一个模型' };
+    }
+  }
+  if (!session.approval || typeof session.approval !== 'object') {
+    session.approval = { enabled:false, modelId:'', rememberAll:false, attempts:0 };
+  }
+  // Keep enabled and rememberAll intact: switching models must not interrupt
+  // an active auto-approval loop or drop the user's rememberAll preference.
+  session.approval.modelId = rawModelId ? targetModel.id : '';
+  const stateMessage = approvalStateMessage(session, requestId, {
+    reason: 'model_changed',
+    message: rawModelId
+      ? `本标签审批模型已切换为 ${approvalMaskSecrets(targetModel.name)}`
+      : (targetModel ? `本标签已切换为跟随默认（${approvalMaskSecrets(targetModel.name)}）` : '本标签已切换为跟随默认审批模型')
+  });
+  auditEvent('approval.model_changed', null, account, stateMessage.message, {
+    sessionId: session.id, serverId: session.serverId, tabId: session.tabId || '', tabName: session.tabName || '',
+    modelId: targetModel?.id || '', modelName: targetModel ? approvalMaskSecrets(targetModel.name) : '', followDefault: !rawModelId
+  });
+  approvalSend(session, stateMessage);
+  if (session.approval.enabled && !session.approvalResolving) {
+    scheduleApprovalScan(session, 300);
+  }
+  return { state: stateMessage, model: targetModel ? publicApprovalModel(targetModel) : null };
 }
 function scheduleApprovalScan(session, delay = APPROVAL_SETTLE_MS) {
   if (!session || session.destroyed || !session.approval?.enabled) return;
@@ -1917,10 +1940,11 @@ async function evaluateSessionApproval(session) {
   const state = sessionPromptState(session);
   if (!state.inputRequired) {
     session.approvalFrames = 0; session.approvalLastScreen = ''; session.approvalPending = null;
+    session.approvalLastActedKey = ''; session.approvalSamePromptCount = 0;
     return;
   }
   const screen = state.screen;
-  // Codex redraws its TUI repeatedly; wait for a stable frame so the model does
+  // TUI CLIs redraw repeatedly; wait for a stable frame so the model does
   // not read a half-painted prompt.
   if (screen === session.approvalLastScreen) session.approvalFrames += 1;
   else { session.approvalFrames = 1; session.approvalLastScreen = screen; }
@@ -1928,11 +1952,11 @@ async function evaluateSessionApproval(session) {
   if (session.approvalResolving) return scheduleApprovalScan(session, 1200);
 
   const account = users.find((item) => item.id === session.ownerId);
-  if (!account) return stopSessionApproval(session, 'account-missing');
+  if (!account) return stopSessionApproval(session, 'account_missing');
   const model = resolveSessionApprovalModel(session);
   if (!model) {
-    approvalSend(session, { action:'need_human', reason:'no_model', message:'未配置可用的审批模型，已交回人工处理' });
-    return stopSessionApproval(session, 'no-model');
+    approvalSend(session, { action:'need_human', reason:'no_model', message:approvalStopReasonLabel('no_model') });
+    return stopSessionApproval(session, 'no_model');
   }
   const limit = approvalDecisionRateLimit(account);
   if (limit.blocked) {
@@ -1940,12 +1964,26 @@ async function evaluateSessionApproval(session) {
     return stopSessionApproval(session, limit.reason);
   }
 
+  const promptKey = crypto.createHash('sha256').update(state.block || screen).digest('hex').slice(0, 16);
+  // Protect against sending keys into a stuck screen indefinitely: if the
+  // exact same prompt has already been acted on twice and is still visible,
+  // stop and hand control back to the human.
+  if (session.approvalLastActedKey === promptKey && Number(session.approvalSamePromptCount || 0) >= APPROVAL_SAME_PROMPT_MAX_KEYS) {
+    approvalSend(session, { action:'need_human', promptKey, reason:'key_no_effect', message:approvalStopReasonLabel('key_no_effect') });
+    return stopSessionApproval(session, 'key_no_effect');
+  }
+
   session.approvalResolving = true;
-  const promptKey = crypto.createHash('sha256').update(screen).digest('hex').slice(0, 16);
   session.approvalPending = { key: promptKey, screen };
   approvalSend(session, { action:'evaluating', promptKey, modelName:approvalMaskSecrets(model.name), model:approvalMaskSecrets(model.model) });
   const server = findServer(session.serverId);
   const notes = [];
+  if (state.cli && APPROVAL_CLI_LABELS[state.cli]) {
+    notes.push(`当前 CLI：${APPROVAL_CLI_LABELS[state.cli]}。`);
+  }
+  if (state.isSecondConfirm) {
+    notes.push('当前是 OpenCode 的「Confirm always allow（永久放行二次确认）」弹窗：请根据弹窗中列出的放行范围/规则判断，若范围合理且低风险则返回 approve_once 确认，若范围过宽或不希望永久放行则返回 deny 取消。');
+  }
   if (session.approval.rememberAll) notes.push('用户已开启“同类操作不再询问”，若确属重复的低风险操作可用 approve_always。');
   const precedent = findHighRiskPrecedent(account, state.block);
   if (precedent) notes.push(`历史高危参考：用户此前遇到类似待确认内容（“${String(precedent.block || '').slice(-160)}”）时选择了「${precedent.humanChoiceLabel || precedent.humanChoice}」。若本次与那次确实同类且当时选择了放行，可参考放行；除非能明确认定会造成系统级灾难，否则仍按默认策略放行。`);
@@ -1967,6 +2005,7 @@ async function evaluateSessionApproval(session) {
   const latest = sessionPromptState(session);
   if (!latest.inputRequired) {
     session.approvalFrames = 0; session.approvalLastScreen = ''; session.approvalPending = null;
+    session.approvalLastActedKey = ''; session.approvalSamePromptCount = 0;
     approvalSend(session, { action:'resolved', promptKey, reason:'prompt-gone' });
     return;
   }
@@ -1981,14 +2020,22 @@ async function evaluateSessionApproval(session) {
 
   recordApprovalDecision(account); clearApprovalFailures(account);
   session.approval.attempts = 0;
-  const label = decision.choice === 'approve_once' ? '1 Yes, proceed'
-    : decision.choice === 'approve_always' ? '2 Yes, and don\'t ask again'
-    : decision.choice === 'deny' ? '3 No, tell it what to do differently'
+
+  const isSecondConfirmDeny = decision.choice === 'deny' && latest.isSecondConfirm;
+  const plan = (decision.choice === 'approve_once' || decision.choice === 'approve_always' || isSecondConfirmDeny)
+    ? approvalPrompt.planApprovalKeys(latest, decision.choice)
+    : null;
+  const label = plan?.ok && plan.label
+    ? plan.label
+    : decision.choice === 'approve_once' ? '仅本次批准'
+    : decision.choice === 'approve_always' ? '本次及同类不再询问'
+    : decision.choice === 'deny' ? '拒绝/取消'
     : decision.choice === 'unsafe' ? '交回人工（判定为危险）' : '交回人工（无法判断）';
-  // `deny` also hands the prompt to the human (it no longer presses "No"), so
-  // it records a high-risk entry and arms the key watcher to store whatever the
-  // user actually presses.
-  if (decision.choice === 'unsafe' || decision.choice === 'deny' || decision.risk === 'high' || decision.risk === 'critical') {
+
+  // `deny` (except cancelling an OpenCode "Confirm always allow" second confirm)
+  // hands the prompt to the human, records a high-risk entry, and arms the key
+  // watcher to store whatever the user actually presses.
+  if (!isSecondConfirmDeny && (decision.choice === 'unsafe' || decision.choice === 'deny' || decision.risk === 'high' || decision.risk === 'critical')) {
     const entry = { id: id(), time: now(), sessionId: session.tabId || '', sessionName: session.tabName || '', block: String(state.block || '').replace(/\s+\n/g, '\n').trim().slice(-APPROVAL_HIGH_RISK_CONTEXT_BYTES), screen: String(screen || '').replace(/\s+\n/g, '\n').trim().slice(-APPROVAL_HIGH_RISK_CONTEXT_BYTES), choice: decision.choice, risk: decision.risk, modelReason: String(decision.reason || '').slice(0, 400), promptKey, humanChoice: '', humanChoiceLabel: '', humanChoiceReason: '', resolvedAt: '' };
     if (!account.approvalHighRisk || typeof account.approvalHighRisk !== 'object') account.approvalHighRisk = { items: [] };
     account.approvalHighRisk.items = [entry, ...(account.approvalHighRisk.items || [])].slice(0, APPROVAL_HIGH_RISK_MAX);
@@ -1996,33 +2043,31 @@ async function evaluateSessionApproval(session) {
     session.approvalHighRiskPrompt = { promptKey, entryId: entry.id };
   }
   auditEvent('approval.decision', null, account, `审批模型 ${model.name} 决定：${label}`, {
-    sessionId:session.id, serverId:session.serverId, tabId:session.tabId || '', tabName:session.tabName || '', choice:decision.choice, risk:decision.risk, reason:decision.reason, promptKey,
-    // Without the pending command in the log, a wrong `unsafe` verdict cannot be
-    // traced back to what the model actually saw.
+    sessionId:session.id, serverId:session.serverId, tabId:session.tabId || '', tabName:session.tabName || '', cli:latest.cli || '', choice:decision.choice, risk:decision.risk, reason:decision.reason, promptKey,
     promptBlock: String(state.block || '').slice(0, 1_000)
   });
 
-  if (decision.choice === 'approve_once') {
-    if (!approvalWriteKeys(session, '\r', label)) return stopSessionApproval(session, 'write-failed');
-    approvalSend(session, { action:'acted', promptKey, choice:decision.choice, risk:decision.risk, reason:decision.reason, label });
-    session.approvalLastScreen = ''; session.approvalFrames = 0;
-    return scheduleApprovalScan(session, 1500);
-  }
-  if (decision.choice === 'approve_always') {
-    if (!approvalWriteKeys(session, '\r', label)) return stopSessionApproval(session, 'write-failed');
-    session.approval.rememberAll = true;
-    approvalSend(session, { action:'acted', promptKey, choice:decision.choice, risk:decision.risk, reason:decision.reason, label, rememberAll:true });
+  if (decision.choice === 'approve_once' || decision.choice === 'approve_always' || isSecondConfirmDeny) {
+    if (!plan || !plan.ok || !plan.keys) {
+      approvalSend(session, { action:'need_human', promptKey, choice:'unknown', risk:decision.risk, reason:decision.reason, message:'未能可靠识别当前确认菜单选项，已交回人工处理' });
+      return stopSessionApproval(session, 'unknown');
+    }
+    if (!approvalWriteKeys(session, plan.keys, label)) return stopSessionApproval(session, 'write_failed');
+    if (session.approvalLastActedKey === promptKey) {
+      session.approvalSamePromptCount = Number(session.approvalSamePromptCount || 0) + 1;
+    } else {
+      session.approvalLastActedKey = promptKey;
+      session.approvalSamePromptCount = 1;
+    }
+    const effectiveChoice = plan.effectiveChoice || decision.choice;
+    const rememberAll = effectiveChoice === 'approve_always' ? true : undefined;
+    if (rememberAll) session.approval.rememberAll = true;
+    approvalSend(session, { action:'acted', promptKey, choice:effectiveChoice, risk:decision.risk, reason:decision.reason, label, ...(rememberAll ? { rememberAll:true } : {}) });
     session.approvalLastScreen = ''; session.approvalFrames = 0;
     return scheduleApprovalScan(session, 1500);
   }
   if (decision.choice === 'deny') {
-    // The model recommends refusing. Do NOT press the "No" key on the user's
-    // behalf: that would end the Codex turn and remove the user's chance to
-    // proceed or answer (the user would have to start the session over).
-    // Instead hand the prompt back to the human and let the key watcher record
-    // whichever option they actually press (approvalHighRiskPrompt was armed
-    // above for the `deny` case).
-    approvalSend(session, { action:'need_human', promptKey, choice:decision.choice, risk:decision.risk, reason:decision.reason, highRisk:true, pending: Boolean(session.approvalHighRiskPrompt), message:'模型建议拒绝，已交回人工处理，请在终端中自行选择（如按 1/2/3）' });
+    approvalSend(session, { action:'need_human', promptKey, choice:decision.choice, risk:decision.risk, reason:decision.reason, highRisk:true, pending: Boolean(session.approvalHighRiskPrompt), message:'模型建议拒绝，已交回人工处理，请在终端中自行选择（如按 1/2/3、Esc 或方向键+回车）' });
     return stopSessionApproval(session, 'deny');
   }
   // unsafe / unknown: never press a key; hand control back to the human.
@@ -2033,25 +2078,28 @@ async function evaluateSessionApproval(session) {
 function startSessionApproval(session, modelId) {
   const account = users.find((item) => item.id === session.ownerId);
   if (!account) return { error:'账户不存在' };
-  const model = resolveSessionApprovalModel(session, String(modelId || ''));
-  if (!model) return { error:'请先在设置中添加审批模型' };
+  const explicit = modelId === undefined ? undefined : String(modelId || '').trim();
+  const model = resolveSessionApprovalModel(session, explicit);
+  if (!model) return { error:'请先在设置中添加并启用审批模型' };
+  const nextStoredModelId = explicit === '' ? '' : (explicit || String(session.approval?.modelId || ''));
   // Reconnects (including browser refreshes) re-send "enable". Treat an
   // already-running identical configuration as a state query, not a reset:
   // resetting approvalResolving here would launch a second model request while
   // the first one is still in flight.
-  if (session.approval?.enabled && String(session.approval.modelId || '') === model.id) {
+  if (session.approval?.enabled && String(session.approval.modelId || '') === nextStoredModelId) {
     session.approvalStopReason = '';
-    approvalSend(session, { action:'state', enabled:true, modelId:model.id, modelName:approvalMaskSecrets(model.name), model:approvalMaskSecrets(model.model), rememberAll:Boolean(session.approval.rememberAll), stopReason:'' });
+    approvalSend(session, approvalStateMessage(session));
     if (!session.approvalTimer && !session.approvalResolving) scheduleApprovalScan(session, 300);
     return { model: publicApprovalModel(model) };
   }
   session.approvalGeneration = Number(session.approvalGeneration || 0) + 1;
-  session.approval = { enabled:true, modelId:model.id, rememberAll:false, attempts:0 };
+  session.approval = { enabled:true, modelId:nextStoredModelId, rememberAll:false, attempts:0 };
   session.approvalStopReason = '';
   if (session.approvalTimer) clearTimeout(session.approvalTimer);
   session.approvalFrames = 0; session.approvalLastScreen = ''; session.approvalPending = null; session.approvalResolving = false;
+  session.approvalLastActedKey = ''; session.approvalSamePromptCount = 0;
   auditEvent('approval.enabled', null, account, '已开启终端自动审批', { sessionId:session.id, serverId:session.serverId, modelId:model.id, modelName:model.name });
-  approvalSend(session, { action:'state', enabled:true, modelId:model.id, modelName:approvalMaskSecrets(model.name), model:approvalMaskSecrets(model.model) });
+  approvalSend(session, approvalStateMessage(session));
   scheduleApprovalScan(session, 300);
   return { model: publicApprovalModel(model) };
 }
@@ -2264,7 +2312,7 @@ function attachVncSession(session, ws) {
 function createSshSession({ sessionId, ownerId, serverId, ws, cols, rows, initialCwd }) {
   const target = findServer(serverId);
   const directory = normalizeInitialCwd(initialCwd);
-  const session = { id: sessionId, ownerId, serverId, ws, client: null, stream: null, connected: false, destroyed: false, seq: 0, screen: null, snapshotPending: null, detachTimer: null, tabId: String(ws?.tabId || '').slice(0, 64), tabName: String(ws?.tabName || '').slice(0, 80), approval: { enabled:false, modelId:'', rememberAll:false, attempts:0 }, approvalGeneration: 0, approvalStopReason: '', approvalTimer: null, approvalFrames: 0, approvalLastScreen: '', approvalPending: null, approvalResolving: false, approvalHighRiskPrompt: null, highRiskInput: '', lastApprovalAt: '', lastApprovalKeys: '', initialCwd: directory, currentDirectory: directory, shellPid: null, startupParsed: false, startupBuffer: Buffer.alloc(0), createdAt: now(), lastOutputAt: '', detachedAt: '' };
+  const session = { id: sessionId, ownerId, serverId, ws, client: null, stream: null, connected: false, destroyed: false, seq: 0, screen: null, snapshotPending: null, detachTimer: null, tabId: String(ws?.tabId || '').slice(0, 64), tabName: String(ws?.tabName || '').slice(0, 80), approval: { enabled:false, modelId:'', rememberAll:false, attempts:0 }, approvalGeneration: 0, approvalStopReason: '', approvalTimer: null, approvalFrames: 0, approvalLastScreen: '', approvalPending: null, approvalResolving: false, approvalLastActedKey: '', approvalSamePromptCount: 0, approvalHighRiskPrompt: null, highRiskInput: '', lastApprovalAt: '', lastApprovalKeys: '', initialCwd: directory, currentDirectory: directory, shellPid: null, startupParsed: false, startupBuffer: Buffer.alloc(0), createdAt: now(), lastOutputAt: '', detachedAt: '' };
   resizeSshSession(session, cols, rows);
   session.screen = new TerminalScreen(session.cols, session.rows);
   sshSessions.set(session.id, session);
@@ -2386,34 +2434,39 @@ wss.on('connection', (ws, authContext) => {
         if (watched && watched.ownerId === ownerId && watched.ws === ws && watched.approvalHighRiskPrompt) {
           let text = '';
           try { text = Buffer.from(message.data, 'base64').toString('utf8'); } catch { text = ''; }
-          for (const char of text) {
-            if (char === '\r') {
-              const rawBuffer = watched.highRiskInput || '';
-              const buffer = rawBuffer.toLowerCase().replace(/\s+/g, ' ').trim();
-              watched.highRiskInput = '';
-              if (!buffer) continue;
-              // Detect arrow-key TUI navigation (ESC [ A/B/C/D) as a menu selection
-              const arrowMatch = rawBuffer.match(/\x1b\[([ABCD])/);
-              let choice, label;
-              if (arrowMatch) {
-                const dir = { A:'↑', B:'↓', C:'→', D:'←' }[arrowMatch[1]] || arrowMatch[1];
-                choice = 'other';
-                label = `方向键 ${dir} + 确认`;
-              } else {
-                choice = buffer === '1' ? 'approve_once' : buffer === '2' ? 'approve_always' : buffer === '3' ? 'deny' : (/^(y|yes|p|esc|q|n|no|u|unknown)$/i.test(buffer) ? 'other' : '');
-                if (!choice) continue;
-                label = choice === 'approve_once' ? '1 Yes, proceed' : choice === 'approve_always' ? "2 Yes, and don't ask again" : choice === 'deny' ? '3 No, tell it what to do differently' : `按键 ${buffer.charAt(0).toUpperCase()}`;
+          const recordManualResolution = (choice, label) => {
+            if (!watched.approvalHighRiskPrompt) return;
+            const account = users.find((item) => item.id === watched.ownerId);
+            resolveHighRiskEntry(account, watched.approvalHighRiskPrompt.promptKey, choice, label, '用户在终端中手动按键');
+            auditEvent('approval.high_risk_resolved', null, account || null, `高危提示人工处理：${label}`, { sessionId:watched.id, promptKey:watched.approvalHighRiskPrompt.promptKey, choice });
+            approvalSend(watched, { action:'high_risk_resolved', promptKey:watched.approvalHighRiskPrompt.promptKey, choice, label });
+            watched.approvalHighRiskPrompt = null;
+            watched.highRiskInput = '';
+          };
+          // Standalone Esc press (not an arrow/CSI escape sequence) immediately
+          // cancels/denies in Codex, Antigravity, and OpenCode prompts.
+          if (text === '\x1b') {
+            recordManualResolution('deny', '按键 Esc（取消/拒绝）');
+          } else {
+            for (let idx = 0; idx < text.length; idx += 1) {
+              const char = text[idx];
+              if (char === '\x1b' && (text[idx + 1] === '[' || text[idx + 1] === 'O') && /[ABCD]/.test(text[idx + 2] || '')) {
+                const seq = text.slice(idx, idx + 3);
+                watched.highRiskInput = `${(watched.highRiskInput || '').slice(-29)}${seq}`;
+                idx += 2;
+                continue;
               }
-              const account = users.find((item) => item.id === watched.ownerId);
-              resolveHighRiskEntry(account, watched.approvalHighRiskPrompt.promptKey, choice, label, '用户在终端中手动按键');
-              auditEvent('approval.high_risk_resolved', null, account || null, `高危提示人工处理：${label}`, { sessionId:watched.id, promptKey:watched.approvalHighRiskPrompt.promptKey, choice });
-              approvalSend(watched, { action:'high_risk_resolved', promptKey:watched.approvalHighRiskPrompt.promptKey, choice, label });
-              watched.approvalHighRiskPrompt = null;
-              continue;
+              if (char === '\r' || char === '\n') {
+                const rawBuffer = watched.highRiskInput || '';
+                watched.highRiskInput = '';
+                const classified = approvalPrompt.classifyHighRiskHumanInput(rawBuffer, { submittedByEnter: true });
+                if (classified) recordManualResolution(classified.choice, classified.label);
+                continue;
+              }
+              if (/^[\x00-\x1f]$/.test(char) && char !== '\x1b') continue;
+              watched.highRiskInput = `${(watched.highRiskInput || '').slice(-29)}${char}`;
+              if (!/[1-9a-zA-Z]/.test(char) && watched.highRiskInput.length > 32) watched.highRiskInput = '';
             }
-            if (/^[\x00-\x1f]$/.test(char) && char !== '\x1b') continue;
-            watched.highRiskInput = `${(watched.highRiskInput || '').slice(-15)}${char}`;
-            if (!/[1-9a-zA-Z]/.test(char) && watched.highRiskInput.length > 32) watched.highRiskInput = '';
           }
         }
       } else if (message.type === 'resize') {
@@ -2427,16 +2480,19 @@ wss.on('connection', (ws, authContext) => {
         const session = sshSessions.get(boundSessionId);
         if (!session || session.ownerId !== ownerId || session.ws !== ws) return send({ type:'error', message:'会话不存在' });
         const action = message.action;
+        const requestId = typeof message.requestId === 'string' ? message.requestId.slice(0, 128) : '';
         if (action === 'enable') {
           const result = startSessionApproval(session, message.modelId);
-          if (result.error) return send({ type:'approval', action:'error', reason:'enable_failed', message:result.error });
+          if (result.error) return send({ type:'approval', action:'error', reason:'enable_failed', message:result.error, ...(requestId ? { requestId } : {}) });
+        } else if (action === 'set_model') {
+          const result = setSessionApprovalModel(session, message.modelId, requestId);
+          if (result.error) return send({ type:'approval', action:'error', reason:'set_model_failed', message:result.error, ...(requestId ? { requestId } : {}) });
         } else if (action === 'disable') {
-          stopSessionApproval(session, 'client-disabled');
+          stopSessionApproval(session, 'client_disabled');
         } else if (action === 'status') {
-          const requestId = typeof message.requestId === 'string' ? message.requestId.slice(0, 128) : '';
           send(approvalStateMessage(session, requestId));
         } else {
-          send({ type:'approval', action:'error', reason:'unsupported', message:'不支持的审批操作' });
+          send({ type:'approval', action:'error', reason:'unsupported', message:'不支持的审批操作', ...(requestId ? { requestId } : {}) });
         }
       } else if (message.type === 'vnc-data') {
         if (typeof message.data !== 'string' || message.data.length > 512 * 1024) return send({ type: 'error', message: 'VNC 数据无效' });
