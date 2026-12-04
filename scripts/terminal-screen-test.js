@@ -331,6 +331,58 @@ test('Google Antigravity CLI box extraction and key planning (3 options, 2 optio
   assert.equal(denyPlan2.keys, '\u001b[B\r');
 });
 
+test('Google Antigravity CLI "Run this command?" 4-option prompt (Yes, run command / conversation / persist / No, cancel)', () => {
+  const agyRunScreen = [
+    'Previous output: rm -rf /var/lib/old',
+    '',
+    '╭──────────────────────────────────────────╮',
+    '│ ls -la /data/NexTerm                     │',
+    '╰──────────────────────────────────────────╯',
+    'Run this command?',
+    '> 1. Yes, run command',
+    "  2. Yes, and always allow in this conversation for commands that start with 'ls'",
+    "  3. Yes, and always allow for commands that start with 'ls' (Persist to settings.json)",
+    '  4. No, cancel'
+  ].join('\n');
+  const state = approvalPrompt.analyzeApprovalScreen(agyRunScreen);
+  assert.equal(state.inputRequired, true);
+  assert.equal(state.cli, 'antigravity');
+  assert.equal(state.layout, 'vertical_numbered');
+  assert.equal(state.focusedIndex, 0);
+  assert.equal(state.options.length, 4);
+  assert.match(state.block, /ls -la \/data\/NexTerm/, 'command box directly above Run this command? must be included');
+  assert.match(state.block, /Run this command\?/);
+  assert.ok(!state.block.includes('/var/lib/old'), 'older output above command box must stay out');
+
+  assert.equal(approvalPrompt.planApprovalKeys(state, 'approve_once').keys, '\r');
+  // Prefers option 2 (conversation-scoped always allow) over option 3 (persist to settings.json)
+  const alwaysPlan = approvalPrompt.planApprovalKeys(state, 'approve_always');
+  assert.equal(alwaysPlan.ok, true);
+  assert.equal(alwaysPlan.keys, '\u001b[B\r');
+  assert.match(alwaysPlan.targetOption.label, /in this conversation/);
+  // Option 4 (No, cancel) is 3 steps down from index 0
+  const denyPlan = approvalPrompt.planApprovalKeys(state, 'deny');
+  assert.equal(denyPlan.ok, true);
+  assert.equal(denyPlan.keys, '\u001b[B\u001b[B\u001b[B\r');
+
+  // Bare prompt without box, with wrapped long option text
+  const wrappedScreen = [
+    '$ ls -la',
+    'Run this command?',
+    '> 1. Yes, run command',
+    "  2. Yes, and always allow in this conversation for commands",
+    "     that start with 'ls'",
+    "  3. Yes, and always allow for commands that start with 'ls'",
+    '     (Persist to settings.json)',
+    '  4. No, cancel'
+  ].join('\n');
+  const wrappedState = approvalPrompt.analyzeApprovalScreen(wrappedScreen);
+  assert.equal(wrappedState.inputRequired, true);
+  assert.equal(wrappedState.cli, 'antigravity');
+  assert.equal(wrappedState.options.length, 4);
+  assert.equal(approvalPrompt.planApprovalKeys(wrappedState, 'deny').keys, '\u001b[B\u001b[B\u001b[B\r');
+});
+
 test('OpenCode CLI left-rail horizontal bar, legacy single-key bar, Confirm always allow, spinner & staleness filtering', () => {
   // 1) Left-rail horizontal button bar
   const railScreen = [

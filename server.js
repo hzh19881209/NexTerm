@@ -1944,10 +1944,12 @@ async function evaluateSessionApproval(session) {
     return;
   }
   const screen = state.screen;
-  // TUI CLIs redraw repeatedly; wait for a stable frame so the model does
-  // not read a half-painted prompt.
-  if (screen === session.approvalLastScreen) session.approvalFrames += 1;
-  else { session.approvalFrames = 1; session.approvalLastScreen = screen; }
+  const frameSignature = state.block || screen;
+  // TUI CLIs redraw repeatedly (and status bars may tick clocks/spinners);
+  // wait for the approval prompt block itself to settle across frames so the
+  // model does not read a half-painted prompt or stall on a ticking clock.
+  if (frameSignature === session.approvalLastScreen) session.approvalFrames += 1;
+  else { session.approvalFrames = 1; session.approvalLastScreen = frameSignature; }
   if (session.approvalFrames < APPROVAL_STABLE_FRAMES) return scheduleApprovalScan(session, APPROVAL_SETTLE_MS);
   if (session.approvalResolving) return scheduleApprovalScan(session, 1200);
 
