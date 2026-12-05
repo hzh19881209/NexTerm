@@ -21,14 +21,14 @@
     "@xterm/addon-webgl": "0.18.0",
     "@xterm/headless": "5.5.0",
     "@xterm/xterm": "^5.5.0",
-    "body-parser": "^1.20.8",
+    "body-parser": "^1.20.9",
     "express": "^4.22.3",
-    "multer": "^2.4.0",
+    "multer": "^2.5.0",
     "proxy-addr": "^2.0.8",
     "qrcode": "^1.5.4",
     "qs": "^6.16.1",
     "ssh2": "^1.16.0",
     "ssh2-sftp-client": "^11.0.0",
-    "ws": "^8.18.0"
+    "ws": "^8.23.1"
   }
 }

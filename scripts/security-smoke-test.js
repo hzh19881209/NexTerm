@@ -19,7 +19,7 @@ let serverStderr = '';
 
 function hashPassword(value, salt = crypto.randomBytes(16).toString('hex')) { return `${salt}:${crypto.scryptSync(String(value), salt, 32).toString('hex')}`; }
 function base32Decode(value) { const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; let bits=0,current=0; const bytes=[]; for(const char of String(value).toUpperCase().replace(/=+$/,'')){const index=alphabet.indexOf(char); if(index<0)continue; current=(current<<5)|index; bits+=5; if(bits>=8){bytes.push((current>>>(bits-8))&255);bits-=8;}} return Buffer.from(bytes); }
-function totpCode(secret) { const counter=Math.floor(Date.now()/1000/30); const buffer=Buffer.alloc(8); buffer.writeBigUInt64BE(BigInt(counter)); const digest=crypto.createHmac('sha1',base32Decode(secret)).update(buffer).digest(); const offset=digest[digest.length-1]&15; return String(((digest.readUInt32BE(offset)&0x7fffffff)%1_000_000)).padStart(6,'0'); }
+function totpCode(secret, stepOffset = 0) { const counter=Math.floor(Date.now()/1000/30) + stepOffset; const buffer=Buffer.alloc(8); buffer.writeBigUInt64BE(BigInt(counter)); const digest=crypto.createHmac('sha1',base32Decode(secret)).update(buffer).digest(); const offset=digest[digest.length-1]&15; return String(((digest.readUInt32BE(offset)&0x7fffffff)%1_000_000)).padStart(6,'0'); }
 function assert(condition, message) { if (!condition) throw new Error(message); }
 function request(urlPath, { method='GET', body, cookie, csrf } = {}) {
   return new Promise((resolve, reject) => {
@@ -241,6 +241,48 @@ async function checkVncBinaryBridge(cookie, csrf) {
     ws.send(JSON.stringify({ type:'close' }));
     ws.close();
     console.log('VNC binary bridge handshake check passed');
+
+    // Non-RFB TCP service (e.g. Redis/HTTP) must be rejected and receive zero bytes.
+    let nonRfbReceived = Buffer.alloc(0);
+    const nonRfbServer = net.createServer((socket) => {
+      socket.on('error', () => {});
+      socket.on('data', (data) => { nonRfbReceived = Buffer.concat([nonRfbReceived, data]); });
+      socket.write('+PONG\r\n');
+    });
+    await new Promise((resolve, reject) => { nonRfbServer.once('error', reject); nonRfbServer.listen(0, '127.0.0.1', resolve); });
+    let wsBad;
+    try {
+      const badTarget = await request('/api/servers', { method:'POST', cookie, csrf, body:{ name:'vnc-non-rfb-test', host:'127.0.0.1', username:'desktop', authType:'password', password:'temporary', protocol:'vnc', os:'windows', vncPort:nonRfbServer.address().port } });
+      assert(badTarget.status === 201, 'Non-RFB VNC test target creation failed');
+      wsBad = new WebSocket(`wss://127.0.0.1:${port}/ws`, { rejectUnauthorized:false, headers:{ Cookie:cookie, Origin:`https://127.0.0.1:${port}` } });
+      const badMessages = [];
+      wsBad.on('message', (data) => { try { badMessages.push(JSON.parse(data.toString())); } catch { /* ignore */ } });
+      wsBad.on('error', () => {});
+      await waitFor(() => wsBad.readyState === WebSocket.OPEN, 'Non-RFB test WebSocket did not open');
+      wsBad.send(JSON.stringify({ type:'connect', kind:'vnc', serverId:badTarget.json.id, sessionId:crypto.randomUUID() }));
+      await waitFor(() => badMessages.some((item) => item.type === 'error' && String(item.message || '').includes('RFB')), `Non-RFB service was not rejected: ${JSON.stringify(badMessages)}`);
+      assert(!badMessages.some((item) => item.type === 'vnc-data'), 'Non-RFB bytes leaked to browser');
+      assert(nonRfbReceived.length === 0, 'Client bytes were forwarded to non-RFB target');
+    } finally {
+      try { wsBad?.terminate(); } catch { /* ignore */ }
+      await new Promise((resolve) => nonRfbServer.close(resolve));
+    }
+
+    // Cloud metadata IP must be blocked for VNC.
+    const metaTarget = await request('/api/servers', { method:'POST', cookie, csrf, body:{ name:'vnc-metadata-test', host:'169.254.169.254', username:'desktop', authType:'password', password:'temporary', protocol:'vnc', os:'windows', vncPort:5900 } });
+    assert(metaTarget.status === 201, 'Metadata VNC test target creation failed');
+    const wsMeta = new WebSocket(`wss://127.0.0.1:${port}/ws`, { rejectUnauthorized:false, headers:{ Cookie:cookie, Origin:`https://127.0.0.1:${port}` } });
+    const metaMessages = [];
+    wsMeta.on('message', (data) => { try { metaMessages.push(JSON.parse(data.toString())); } catch { /* ignore */ } });
+    wsMeta.on('error', () => {});
+    try {
+      await waitFor(() => wsMeta.readyState === WebSocket.OPEN, 'Metadata test WebSocket did not open');
+      wsMeta.send(JSON.stringify({ type:'connect', kind:'vnc', serverId:metaTarget.json.id, sessionId:crypto.randomUUID() }));
+      await waitFor(() => metaMessages.some((item) => item.type === 'error' && String(item.message || '').includes('受保护')), `Metadata VNC target was not blocked: ${JSON.stringify(metaMessages)}`);
+    } finally {
+      try { wsMeta.terminate(); } catch { /* ignore */ }
+    }
+    console.log('VNC RFB protocol guard and SSRF block checks passed');
   } finally {
     try { ws?.terminate(); } catch { /* ignore */ }
     try { vncSocket?.destroy(); } catch { /* ignore */ }
@@ -250,7 +292,7 @@ async function checkVncBinaryBridge(cookie, csrf) {
 
 async function main() {
   fs.writeFileSync(path.join(dataDir, 'users.json'), JSON.stringify([{ id:crypto.randomUUID(), username, role:'admin', passwordHash:hashPassword(password), mustChangePassword:false, totpEnabled:false, trustedDevices:[], createdAt:new Date().toISOString() }], null, 2), { mode:0o600 });
-  child = spawn(process.execPath, ['server.js'], { cwd:root, env:{ ...process.env, DATA_DIR:dataDir, PORT:String(port), APP_SECRET:'security-smoke-test-secret-which-is-long-enough', TLS_CERT_FILE:path.join(root, 'certs', 'your.domain.com.crt'), TLS_KEY_FILE:path.join(root, 'certs', 'your.domain.com.key'), TRUST_PROXY:'0' }, stdio:['ignore','pipe','pipe'] });
+  child = spawn(process.execPath, ['server.js'], { cwd:root, env:{ ...process.env, DATA_DIR:dataDir, PORT:String(port), APP_SECRET:'security-smoke-test-secret-which-is-long-enough', TLS_CERT_FILE:path.join(root, 'certs', 'your.domain.com.crt'), TLS_KEY_FILE:path.join(root, 'certs', 'your.domain.com.key'), TRUST_PROXY:'0', VNC_ALLOW_LOOPBACK:'1', VNC_ALLOWED_PORTS:'*' }, stdio:['ignore','pipe','pipe'] });
   child.stderr.on('data', (data) => { serverStderr += data.toString(); });
   await waitForServer();
 
@@ -286,16 +328,54 @@ async function main() {
   await checkTerminalResize(cookie, login.json.csrfToken);
   await checkVncBinaryBridge(cookie, login.json.csrfToken);
 
+  // M4: malformed sessionId containing HTML characters must be rejected
+  const badSessionMsg = await websocketMessage('/ws', cookie, JSON.stringify({ type:'connect', serverId:withCsrf.json.id, sessionId:'bad"><img src=x>' }));
+  assert(badSessionMsg?.type === 'error' && String(badSessionMsg.message || '').includes('会话参数无效'), `Malformed sessionId was not rejected: ${JSON.stringify(badSessionMsg)}`);
+
+  // H3: Windows SFTP path traversal with backslashes / drive letters must be rejected before dialing
+  const winSftpServer = await request('/api/servers', { method:'POST', cookie, csrf:login.json.csrfToken, body:{ name:'win-sftp-traversal-test', host:'192.0.2.1', username:'winuser', authType:'password', password:'temporary', protocol:'vnc', os:'windows', vncPort:5900, sftpBridgeEnabled:true, sftpBridgePort:2222, sftpBridgeRoot:'C:\\Share', sftpBridgePassword:'temporary' } });
+  assert(winSftpServer.status === 201, `Windows SFTP test target creation failed: ${winSftpServer.text}`);
+  const winListTraversal = await request(`/api/servers/${winSftpServer.json.id}/files?path=${encodeURIComponent('/..\\..\\Windows')}`, { cookie });
+  assert(winListTraversal.status === 400 && String(winListTraversal.json?.error || '').includes('无效'), `Windows SFTP backslash traversal was not rejected: ${winListTraversal.text}`);
+  const winMkdirTraversal = await request(`/api/servers/${winSftpServer.json.id}/files/mkdir`, { method:'POST', cookie, csrf:login.json.csrfToken, body:{ path:'/', name:'..\\escape' } });
+  assert(winMkdirTraversal.status === 400, `Windows SFTP mkdir traversal was not rejected: ${winMkdirTraversal.text}`);
+  const winAdsTraversal = await request(`/api/servers/${winSftpServer.json.id}/files?path=${encodeURIComponent('/secret.txt::$DATA')}`, { cookie });
+  assert(winAdsTraversal.status === 400, `Windows SFTP ADS path was not rejected: ${winAdsTraversal.text}`);
+
+  // H4: AI approval model SSRF to cloud metadata and self-port must be blocked
+  const metaModel = await request('/api/approval-models', { method:'POST', cookie, csrf:login.json.csrfToken, body:{ name:'ssrf-meta', baseUrl:'http://169.254.169.254/v1', model:'test' } });
+  assert(metaModel.status === 201, `Metadata approval model creation failed: ${metaModel.text}`);
+  const metaTest = await request(`/api/approval-models/${metaModel.json.model.id}/test`, { method:'POST', cookie, csrf:login.json.csrfToken, body:{} });
+  assert(metaTest.status === 200 && metaTest.json?.ok === false && String(metaTest.json?.error || '').includes('受保护'), `Metadata SSRF was not blocked: ${metaTest.text}`);
+  const selfModel = await request('/api/approval-models', { method:'POST', cookie, csrf:login.json.csrfToken, body:{ name:'ssrf-self', baseUrl:`https://127.0.0.1:${port}/v1`, model:'test' } });
+  assert(selfModel.status === 201, `Self-port approval model creation failed: ${selfModel.text}`);
+  const selfTest = await request(`/api/approval-models/${selfModel.json.model.id}/test`, { method:'POST', cookie, csrf:login.json.csrfToken, body:{} });
+  assert(selfTest.status === 200 && selfTest.json?.ok === false && String(selfTest.json?.error || '').includes('自身端口'), `Self-port SSRF was not blocked: ${selfTest.text}`);
+
   const unauthorizedSetup = await request('/api/auth/2fa/setup', { method:'POST', cookie:activeCookie, csrf:activeCsrf, body:{} }); assert(unauthorizedSetup.status === 400, 'MFA setup did not require the current password');
   const setup = await request('/api/auth/2fa/setup', { method:'POST', cookie:activeCookie, csrf:activeCsrf, body:{ currentPassword:password } }); assert(setup.status === 200 && setup.json?.secret, `Initial MFA setup failed: ${setup.text}`);
-  const enabled = await request('/api/auth/2fa/enable', { method:'POST', cookie:activeCookie, csrf:activeCsrf, body:{ otp:totpCode(setup.json.secret) } }); const firstMfaCookie=sessionCookieFrom(enabled.headers); assert(enabled.status === 200 && firstMfaCookie && enabled.json?.csrfToken, `MFA enable failed: ${enabled.text}`); assert((await request('/api/servers', { cookie:activeCookie })).status === 401, 'Old session survived MFA enable'); activeCookie=firstMfaCookie; activeCsrf=enabled.json.csrfToken;
+  const enabled = await request('/api/auth/2fa/enable', { method:'POST', cookie:activeCookie, csrf:activeCsrf, body:{ otp:totpCode(setup.json.secret, -1) } }); const firstMfaCookie=sessionCookieFrom(enabled.headers); assert(enabled.status === 200 && firstMfaCookie && enabled.json?.csrfToken, `MFA enable failed: ${enabled.text}`); assert((await request('/api/servers', { cookie:activeCookie })).status === 401, 'Old session survived MFA enable'); activeCookie=firstMfaCookie; activeCsrf=enabled.json.csrfToken;
+  // Replay of the exact same OTP step must be rejected
+  const replayedSetup = await request('/api/auth/2fa/setup', { method:'POST', cookie:activeCookie, csrf:activeCsrf, body:{ currentPassword:password, currentOtp:totpCode(setup.json.secret, -1) } }); assert(replayedSetup.status === 400, 'Replayed TOTP code was unexpectedly accepted');
   const unsafeRebind = await request('/api/auth/2fa/setup', { method:'POST', cookie:activeCookie, csrf:activeCsrf, body:{ currentPassword:password } }); assert(unsafeRebind.status === 400, 'MFA rebind did not require the old OTP');
-  const rebind = await request('/api/auth/2fa/setup', { method:'POST', cookie:activeCookie, csrf:activeCsrf, body:{ currentPassword:password, currentOtp:totpCode(setup.json.secret) } }); assert(rebind.status === 200 && rebind.json?.secret, `MFA rebind authorization failed: ${rebind.text}`);
-  const rebound = await request('/api/auth/2fa/enable', { method:'POST', cookie:activeCookie, csrf:activeCsrf, body:{ otp:totpCode(rebind.json.secret) } }); const reboundCookie=sessionCookieFrom(rebound.headers); assert(rebound.status === 200 && reboundCookie && rebound.json?.csrfToken, `MFA rebind failed: ${rebound.text}`); activeCookie=reboundCookie; activeCsrf=rebound.json.csrfToken;
+  const rebind = await request('/api/auth/2fa/setup', { method:'POST', cookie:activeCookie, csrf:activeCsrf, body:{ currentPassword:password, currentOtp:totpCode(setup.json.secret, 0) } }); assert(rebind.status === 200 && rebind.json?.secret, `MFA rebind authorization failed: ${rebind.text}`);
+  const rebound = await request('/api/auth/2fa/enable', { method:'POST', cookie:activeCookie, csrf:activeCsrf, body:{ otp:totpCode(rebind.json.secret, -1) } }); const reboundCookie=sessionCookieFrom(rebound.headers); assert(rebound.status === 200 && reboundCookie && rebound.json?.csrfToken, `MFA rebind failed: ${rebound.text}`); activeCookie=reboundCookie; activeCsrf=rebound.json.csrfToken;
 
-  const secondLogin = await request('/api/auth/login', { method:'POST', body:{ username, password, otp:totpCode(rebind.json.secret) } }); const secondCookie = sessionCookieFrom(secondLogin.headers); assert(secondLogin.status === 200 && secondCookie, 'Second MFA session was not created');
-  const newPassword = 'Another-Correct-Horse-Battery-Staple-2026!'; const changed = await request('/api/auth/change-password', { method:'POST', cookie:activeCookie, csrf:activeCsrf, body:{ currentPassword:password, newPassword, confirmPassword:newPassword } }); const rotatedCookie = sessionCookieFrom(changed.headers); assert(changed.status === 200 && rotatedCookie && changed.json?.csrfToken, `Password rotation failed: ${changed.text}`);
+  const secondLogin = await request('/api/auth/login', { method:'POST', body:{ username, password, otp:totpCode(rebind.json.secret, 0) } }); const secondCookie = sessionCookieFrom(secondLogin.headers); assert(secondLogin.status === 200 && secondCookie, 'Second MFA session was not created');
+  // Replaying the login OTP must fail
+  const replayLogin = await request('/api/auth/login', { method:'POST', body:{ username, password, otp:totpCode(rebind.json.secret, 0) } }); assert(replayLogin.status === 401, 'Replayed login TOTP was unexpectedly accepted');
+  const newPassword = 'Another-Correct-Horse-Battery-Staple-2026!';
+  // Password change with MFA enabled must require a fresh TOTP code
+  const changeWithoutOtp = await request('/api/auth/change-password', { method:'POST', cookie:activeCookie, csrf:activeCsrf, body:{ currentPassword:password, newPassword, confirmPassword:newPassword } }); assert(changeWithoutOtp.status === 400, 'Password change succeeded without TOTP while MFA was enabled');
+  const changed = await request('/api/auth/change-password', { method:'POST', cookie:activeCookie, csrf:activeCsrf, body:{ currentPassword:password, newPassword, confirmPassword:newPassword, otp:totpCode(rebind.json.secret, 1) } }); const rotatedCookie = sessionCookieFrom(changed.headers); assert(changed.status === 200 && rotatedCookie && changed.json?.csrfToken, `Password rotation failed: ${changed.text}`);
   assert((await request('/api/servers', { cookie:activeCookie })).status === 401, 'Original session survived password rotation'); assert((await request('/api/servers', { cookie:secondCookie })).status === 401, 'Other session survived password rotation'); assert((await request('/api/servers', { cookie:rotatedCookie })).status === 200, 'Rotated session was not accepted');
+
+  // M1: IP+account pair lockout after LOGIN_MAX_ATTEMPTS (5) failures
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const failRes = await request('/api/auth/login', { method:'POST', body:{ username:'nonexistent-brute-target', password:'wrong-password-attempt' } });
+    if (attempt < 4) assert(failRes.status === 401, `Expected 401 on attempt ${attempt + 1}, got ${failRes.status}`);
+    else assert(failRes.status === 429 && failRes.json?.code === 'LOGIN_LOCKED', `Expected 429 LOGIN_LOCKED on 5th attempt, got ${failRes.status} ${failRes.text}`);
+  }
 
   const logout = await request('/api/auth/logout', { method:'POST', cookie:rotatedCookie, csrf:changed.json.csrfToken, body:{} }); assert(logout.status === 200, 'Logout failed');
   const revoked = await request('/api/servers', { cookie:rotatedCookie }); assert(revoked.status === 401, 'Revoked session remained valid after logout');

@@ -1,4 +1,8 @@
 # Put limit_req_zone in the nginx http {} block.
+# When deploying behind this reverse proxy, set TRUST_PROXY in NexTerm's .env
+# to this Nginx host's IP/CIDR (or "loopback" if Nginx runs on the same host)
+# so rate limiting and audit logs see real client IPs without trusting spoofed
+# X-Forwarded-For headers from arbitrary LAN clients.
 limit_req_zone $binary_remote_addr zone=nexterm_login:10m rate=5r/m;
 
 upstream nexterm_backend {
