@@ -919,3 +919,150 @@ test('raw-mode bare LF + CSI D cursor positioning (Antigravity CLI pixel logo) s
   assert.equal(lines[2].indexOf('user@example.com'), 18);
   assert.equal(lines[3].indexOf('/data/NexTerm'), 18);
 });
+
+test('mobile kinetic touch scroller coalesces drag frames, glides with momentum, preserves taps, and forwards alt-buffer wheel', () => {
+  const appSourceText = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  const startIdx = appSourceText.indexOf('  function createTerminalTouchScroller(');
+  const endIdx = appSourceText.indexOf('  function createTabView(');
+  assert.ok(startIdx >= 0 && endIdx > startIdx, 'createTerminalTouchScroller must exist in public/app.js');
+  const slice = appSourceText.slice(startIdx, endIdx);
+
+  const context = vm.createContext({ Math, Number, performance: { now: () => 0 } });
+  vm.runInContext(slice, context);
+
+  const listeners = new Map();
+  const fakeElement = {
+    addEventListener(type, fn) { listeners.set(type, fn); },
+    removeEventListener(type, fn) { if (listeners.get(type) === fn) listeners.delete(type); }
+  };
+
+  let now = 0;
+  let nextRafId = 1;
+  const rafQueue = new Map();
+  const runNextFrame = (dt = 16) => {
+    now += dt;
+    const entries = [...rafQueue.entries()];
+    rafQueue.clear();
+    for (const [, cb] of entries) cb(now);
+    return entries.length;
+  };
+
+  let scrollMode = 'local';
+  let viewportY = 200;
+  const baseY = 200;
+  const localCalls = [];
+  const wheelCalls = [];
+  let dragEndCount = 0;
+
+  const scroller = context.createTerminalTouchScroller({
+    element: fakeElement,
+    getRowHeight: () => 16,
+    getScrollMode: () => scrollMode,
+    onScrollLocal: (lines, delta) => {
+      if ((delta < 0 && viewportY <= 0) || (delta > 0 && viewportY >= baseY)) return false;
+      if (lines) {
+        viewportY = Math.max(0, Math.min(baseY, viewportY + lines));
+        localCalls.push(lines);
+      }
+      return true;
+    },
+    onScrollWheel: (dir) => { wheelCalls.push(dir); },
+    onIntent: () => {},
+    onDragEnd: () => { dragEndCount += 1; },
+    nowFn: () => now,
+    rafFn: (cb) => { const id = nextRafId++; rafQueue.set(id, cb); return id; },
+    cancelRafFn: (id) => { rafQueue.delete(id); }
+  });
+
+  const makeTouchEvent = (x, y) => {
+    let prevented = false;
+    let stopped = false;
+    return {
+      touches: [{ clientX: x, clientY: y }],
+      preventDefault() { prevented = true; },
+      stopImmediatePropagation() { stopped = true; },
+      get prevented() { return prevented; },
+      get stopped() { return stopped; }
+    };
+  };
+
+  // 1) Simple tap (< 6px) must NOT preventDefault or scroll
+  now = 100;
+  const tapStart = makeTouchEvent(100, 200);
+  listeners.get('touchstart')(tapStart);
+  const tapMove = makeTouchEvent(101, 202);
+  listeners.get('touchmove')(tapMove);
+  listeners.get('touchend')({});
+  assert.equal(tapStart.prevented, false);
+  assert.equal(tapMove.prevented, false);
+  assert.equal(localCalls.length, 0);
+
+  // 2) Fast downward swipe (scroll UP into history): coalesces multi-event drag into 1 frame + glides via momentum
+  now = 500;
+  listeners.get('touchstart')(makeTouchEvent(100, 100));
+  now = 510;
+  const m1 = makeTouchEvent(100, 130);
+  listeners.get('touchmove')(m1);
+  now = 520;
+  const m2 = makeTouchEvent(100, 180);
+  listeners.get('touchmove')(m2);
+  assert.equal(m1.prevented, true);
+  assert.equal(m2.prevented, true);
+  assert.equal(localCalls.length, 0, 'drag updates should coalesce into rAF');
+  runNextFrame(8);
+  assert.equal(localCalls.length, 1, 'single rAF flushes coalesced drag');
+  assert.ok(localCalls[0] < 0, 'dragging finger down scrolls UP (negative lines)');
+  const yAfterDrag = viewportY;
+  listeners.get('touchend')({});
+  assert.ok(rafQueue.size > 0, 'fast flick should start inertial momentum');
+  for (let i = 0; i < 150 && rafQueue.size > 0; i += 1) runNextFrame(16);
+  assert.equal(rafQueue.size, 0, 'momentum should come to rest cleanly without leaking rAF');
+  assert.ok(viewportY < yAfterDrag - 5, `momentum should glide further upward (afterDrag=${yAfterDrag}, final=${viewportY})`);
+  assert.ok(dragEndCount >= 1);
+
+  // 3) Alternate-buffer TUI (wheel mode) forwards vertical drag & momentum as wheel ticks
+  scrollMode = 'wheel';
+  now = 2000;
+  listeners.get('touchstart')(makeTouchEvent(120, 300));
+  now = 2015;
+  listeners.get('touchmove')(makeTouchEvent(120, 220));
+  runNextFrame(10);
+  listeners.get('touchend')({});
+  for (let i = 0; i < 20 && rafQueue.size > 0; i += 1) runNextFrame(16);
+  assert.ok(wheelCalls.length >= 3, 'alt-buffer swipe should emit wheel ticks');
+  assert.ok(wheelCalls.every((dir) => dir === 1), 'dragging finger up scrolls down (+1 wheel dir)');
+
+  scroller.dispose();
+  assert.equal(listeners.size, 0, 'dispose must remove all touch listeners');
+});
+
+test('terminalAtBottom semantics and mobile multi-resolution responsive contracts', () => {
+  const appSourceText = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  const cssText = fs.readFileSync(path.join(__dirname, '../public/styles.css'), 'utf8');
+  const indexHtml = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
+
+  // Verify terminalAtBottom matches xterm Buffer (viewportY === baseY at bottom)
+  const start = appSourceText.indexOf('  function terminalAtBottom(');
+  const end = appSourceText.indexOf('  // Whether the normal (main) buffer');
+  assert.ok(start >= 0 && end > start);
+  const ctx = vm.createContext({ Number });
+  vm.runInContext(appSourceText.slice(start, end), ctx);
+  assert.equal(ctx.terminalAtBottom({ terminal: { rows: 24, buffer: { active: { viewportY: 120, baseY: 120 } } } }), true);
+  assert.equal(ctx.terminalAtBottom({ terminal: { rows: 24, buffer: { active: { viewportY: 118, baseY: 120 } } } }), false);
+  assert.equal(ctx.terminalAtBottom({ terminal: { rows: 24, buffer: { active: { viewportY: 0, baseY: 0 } } } }), true);
+
+  // Verify mobile viewport meta & responsive CSS breakpoints
+  assert.match(indexHtml, /viewport-fit=cover/);
+  assert.match(indexHtml, /interactive-widget=resizes-content/);
+  assert.match(cssText, /--app-height/);
+  assert.match(cssText, /-webkit-overflow-scrolling:\s*touch/);
+  assert.match(cssText, /max-width:\s*760px/);
+  assert.match(cssText, /max-width:\s*480px/);
+  assert.match(cssText, /max-width:\s*390px/);
+  assert.match(cssText, /max-width:\s*360px/);
+  assert.match(cssText, /\(pointer:\s*coarse\)\s*and\s*\(max-height:\s*520px\)/);
+  assert.match(cssText, /html\.keyboard-open/);
+  assert.match(cssText, /\.sidebar-backdrop/);
+  assert.match(cssText, /\.terminal-scroll-bottom/);
+  assert.match(appSourceText, /visualViewport/);
+});

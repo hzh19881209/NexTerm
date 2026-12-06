@@ -7,6 +7,9 @@
   const LEGACY_TOKEN_STORAGE_KEY = 'termhub_token';
   const SIDEBAR_STORAGE_KEY = 'nexterm_sidebar_collapsed';
   const SERVER_GROUPS_STORAGE_KEY = 'nexterm_collapsed_server_groups';
+  const MOBILE_FONT_STORAGE_KEY = 'nexterm_mobile_terminal_font_size';
+  const MOBILE_LAYOUT_QUERY = '(max-width: 760px), ((pointer: coarse) and (max-height: 520px))';
+  const isMobileLayout = () => (typeof window.matchMedia === 'function' ? window.matchMedia(MOBILE_LAYOUT_QUERY).matches : innerWidth <= 760);
   const CWD_POLL_MS = 1800;
   const SYSTEM_STATUS_POLL_MS = 15000;
   const SERVER_STATUS_POLL_MS = 15000;
@@ -139,8 +142,23 @@
   const showOnlineToast = () => notify('网络已恢复', 'info');
   const userInitials = () => String(state.user?.username || 'NT').trim().slice(0, 2).toUpperCase();
   const avatarMarkup = () => state.user?.avatar ? `<img src="${escapeHtml(state.user.avatar)}" alt="${escapeHtml(state.user.username)} 的头像" />` : `<span>${escapeHtml(userInitials())}</span>`;
+  function effectiveTerminalFontSize() {
+    const base = Math.max(11, Math.min(24, Number(state.user?.preferences?.terminalFontSize) || 13));
+    if (!isMobileLayout()) return base;
+    const saved = Number(localStorage.getItem(MOBILE_FONT_STORAGE_KEY));
+    if (Number.isFinite(saved) && saved >= 9 && saved <= 20) return Math.round(saved);
+    if (innerWidth <= 360) return Math.min(base, 10);
+    if (innerWidth <= 420) return Math.min(base, 11);
+    return Math.min(base, 12);
+  }
+  function adjustMobileTerminalFontSize(delta) {
+    const next = Math.max(9, Math.min(20, effectiveTerminalFontSize() + delta));
+    localStorage.setItem(MOBILE_FONT_STORAGE_KEY, String(next));
+    applyUserPreferences();
+    notify(`终端字号 ${next} px`);
+  }
   function applyUserPreferences() {
-    const preferences = state.user?.preferences || {}; const family = FONT_STACKS[preferences.fontFamily] || FONT_STACKS.system; const terminalFontSize = Math.max(11, Math.min(24, Number(preferences.terminalFontSize) || 13));
+    const preferences = state.user?.preferences || {}; const family = FONT_STACKS[preferences.fontFamily] || FONT_STACKS.system; const terminalFontSize = effectiveTerminalFontSize();
     document.documentElement.style.setProperty('--ui-font-family', family);
     state.tabs.forEach((tab) => {
       if (!tab.terminal) return;
@@ -163,9 +181,12 @@
     const style = serverColor ? ` style="--connection-color:${serverColor}"` : '';
     return `<svg class="connection-icon ${connected ? 'connected' : 'disconnected'}${attention ? ' attention' : ''}${auto ? ' auto' : ''}${serverColor ? ' has-server-color' : ''}"${style} viewBox="0 0 24 24" role="img" aria-label="${auto ? '自动审批已开启（点击关闭）' : '点击开启自动审批'}"><path class="connection-bolt" d="M13.7 2.5 5.4 13.3h6.2l-1.3 8.2 8.3-11h-6.2l1.3-8Z"/>${connected ? '' : '<path class="connection-slash" d="M4.5 4.5 19.5 19.5"/>'}</svg>`;
   };
-  const CLIENT_BUILD_TAG = 'nexterm-evolution-52-codex-wheel-native';
+  const CLIENT_BUILD_TAG = 'nexterm-evolution-57-mobile-ux';
   const notify = (message, type = 'info') => {
-    const toast = document.createElement('div'); toast.textContent = message; toast.style.cssText = `position:fixed;right:18px;bottom:18px;z-index:30;background:${type === 'error' ? '#4d2029' : '#17372f'};border:1px solid ${type === 'error' ? '#9d4656' : '#2b8067'};color:#e8fff7;padding:11px 14px;border-radius:9px;font-size:13px;box-shadow:0 10px 30px #0005`;
+    const toast = document.createElement('div');
+    toast.className = type === 'error' ? 'toast toast-error' : 'toast';
+    toast.setAttribute('role', 'status');
+    toast.textContent = message;
     document.body.appendChild(toast); setTimeout(() => toast.remove(), 3000);
   };
   function openConfirmDialog({ title, message, detail = '', meta = '', confirmLabel = '确定', cancelLabel = '取消', tone = '' }) {
@@ -592,8 +613,8 @@
   async function loadWorkspace() { state.servers = await api('/api/servers'); await refreshApprovalModels(); applyUserPreferences(); renderShell(); startSystemStatusPolling(); startServerStatusPolling(); await restoreSessions(); if (state.previousLogin) { const previous = state.previousLogin; state.previousLogin = null; notify(`上次登录：${previous.at ? new Date(previous.at).toLocaleString() : '首次登录'}${previous.ip ? ` · ${previous.ip}` : ''}`); } }
   function renderShell() {
     app.innerHTML = `<div class="app-shell ${state.sidebarCollapsed ? 'sidebar-collapsed' : ''}">
-      <header class="topbar"><div class="brand">${brandMark('top-brand-mark')}<div><h1 style="font-size:17px">NexTerm</h1><small style="font-size:11px">Remote dev workspace</small></div></div><div class="top-actions"><span class="user-chip" id="user-name">${escapeHtml(state.user?.username || '')}</span><div class="user-menu-wrap"><button class="avatar-button" id="user-menu-btn" type="button" aria-label="打开用户菜单" aria-expanded="false">${avatarMarkup()}</button><div class="user-menu hidden" id="user-menu"><button type="button" data-user-about>${ICONS.about}<span>关于</span></button><button type="button" data-user-evolution><span>🧬</span><span>进化</span></button><button type="button" data-user-settings>${ICONS.settings}<span>设置</span></button><button type="button" data-user-logout>${ICONS.logout}<span>注销</span></button></div></div></div></header>
-      <div class="workspace"><button class="icon-btn sidebar-control sidebar-expand" id="expand-sidebar" type="button" title="展开服务器列表" aria-label="展开服务器列表">›</button><aside class="sidebar" id="sidebar">
+      <header class="topbar"><div class="topbar-left"><button class="icon-btn mobile-menu-btn" id="mobile-menu-btn" type="button" title="服务器列表" aria-label="打开服务器列表" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><div class="brand">${brandMark('top-brand-mark')}<div><h1 style="font-size:17px">NexTerm</h1><small style="font-size:11px">Remote dev workspace</small></div></div></div><div class="top-actions"><span class="user-chip" id="user-name">${escapeHtml(state.user?.username || '')}</span><div class="user-menu-wrap"><button class="avatar-button" id="user-menu-btn" type="button" aria-label="打开用户菜单" aria-expanded="false">${avatarMarkup()}</button><div class="user-menu hidden" id="user-menu"><button type="button" data-user-about>${ICONS.about}<span>关于</span></button><button type="button" data-user-evolution><span>🧬</span><span>进化</span></button><button type="button" data-user-settings>${ICONS.settings}<span>设置</span></button><button type="button" data-user-logout>${ICONS.logout}<span>注销</span></button></div></div></div></header>
+      <div class="workspace"><div class="sidebar-backdrop" id="sidebar-backdrop" aria-hidden="true"></div><button class="icon-btn sidebar-control sidebar-expand" id="expand-sidebar" type="button" title="展开服务器列表" aria-label="展开服务器列表">›</button><aside class="sidebar" id="sidebar">
         <div class="section-head"><span class="sidebar-title"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="6" rx="2"/><rect x="4" y="14" width="16" height="6" rx="2"/><path d="M8 7h.01M8 17h.01M12 7h5M12 17h5"/></svg><span>服务器</span><span class="server-count" id="server-count">${state.servers.length}</span></span><span class="sidebar-head-actions"><button class="icon-btn sidebar-control" id="add-server" title="添加服务器" aria-label="添加服务器">＋</button><button class="icon-btn sidebar-control" id="collapse-sidebar" title="隐藏服务器列表" aria-label="隐藏服务器列表">‹</button></span></div>
         <div class="server-list" id="server-list"></div><div class="empty" id="server-empty">添加你的第一台开发服务器，密码或私钥仅以加密形式保存。</div>
         <div class="host-status" aria-label="当前部署服务器资源使用率"><div class="host-status-title"><span data-host-name>部署服务器</span><span class="host-live-dot" aria-hidden="true"></span></div>${[['cpu','CPU'],['memory','内存'],['disk','磁盘']].map(([key, label]) => `<div class="host-metric"><div><span>${label}</span><strong data-host-${key}>--</strong></div><span class="host-meter"><i data-host-${key}-bar></i></span></div>`).join('')}<div class="host-version"><span>Version: <strong data-host-version>--</strong></span></div></div>
@@ -606,11 +627,40 @@
     $('[data-user-evolution]', menu).onclick = () => { menu.classList.add('hidden'); openEvolutionModal(); };
     $('[data-user-settings]', menu).onclick = () => { menu.classList.add('hidden'); openSettingsModal(); };
     $('[data-user-logout]', menu).onclick = logout;
-    $('#collapse-sidebar').onclick = () => setSidebarVisible(false); $('#expand-sidebar').onclick = () => setSidebarVisible(true); $('#add-server').onclick = () => openServerModal(); $('#welcome-add').onclick = () => openServerModal(); renderServers(); renderTabs(); renderSystemStatus();
+    $('#collapse-sidebar').onclick = () => setSidebarVisible(false);
+    $('#expand-sidebar').onclick = () => setSidebarVisible(true);
+    $('#mobile-menu-btn').onclick = () => setSidebarVisible(!state.sidebarOpen);
+    $('#sidebar-backdrop').onclick = () => setSidebarVisible(false);
+    const sidebarEl = $('#sidebar');
+    if (sidebarEl) {
+      let swipeStartX = 0; let swipeStartY = 0; let swipeActive = false;
+      sidebarEl.addEventListener('touchstart', (event) => {
+        if (!isMobileLayout() || !state.sidebarOpen || event.touches.length !== 1) { swipeActive = false; return; }
+        swipeStartX = event.touches[0].clientX; swipeStartY = event.touches[0].clientY; swipeActive = true;
+      }, { passive:true });
+      sidebarEl.addEventListener('touchend', (event) => {
+        if (!swipeActive) return;
+        swipeActive = false;
+        const touch = event.changedTouches?.[0];
+        if (!touch) return;
+        const dx = touch.clientX - swipeStartX; const dy = touch.clientY - swipeStartY;
+        if (dx < -52 && Math.abs(dx) > Math.abs(dy) * 1.25) setSidebarVisible(false);
+      }, { passive:true });
+    }
+    $('#add-server').onclick = () => openServerModal(); $('#welcome-add').onclick = () => openServerModal(); renderServers(); renderTabs(); renderSystemStatus();
   }
   function setSidebarVisible(visible) {
     const shell = $('.app-shell'); const sidebar = $('#sidebar'); if (!shell || !sidebar) return;
-    if (innerWidth <= 760) { state.sidebarOpen = visible; sidebar.classList.toggle('open', visible); shell.classList.toggle('sidebar-open', visible); return; }
+    if (isMobileLayout()) {
+      state.sidebarOpen = Boolean(visible);
+      sidebar.classList.toggle('open', state.sidebarOpen);
+      shell.classList.toggle('sidebar-open', state.sidebarOpen);
+      $('#mobile-menu-btn')?.setAttribute('aria-expanded', String(state.sidebarOpen));
+      return;
+    }
+    state.sidebarOpen = false;
+    sidebar.classList.remove('open');
+    shell.classList.remove('sidebar-open');
     state.sidebarCollapsed = !visible; localStorage.setItem(SIDEBAR_STORAGE_KEY, state.sidebarCollapsed ? '1' : '0'); shell.classList.toggle('sidebar-collapsed', state.sidebarCollapsed);
   }
   // Keep at most one active WebGL context across all open SSH tabs so multi-tab
@@ -689,6 +739,8 @@
     if (tab.resizeFrame) { cancelAnimationFrame(tab.resizeFrame); tab.resizeFrame = null; }
     try { tab.resizeObserver?.disconnect?.(); } catch { /* ignore */ }
     tab.resizeObserver = null;
+    try { tab.touchScroller?.dispose?.(); } catch { /* ignore */ }
+    tab.touchScroller = null;
     detachTerminalWebgl(tab);
     tab.unicode11 = null;
     tab.fit = null;
@@ -704,7 +756,8 @@
     // fallback CJK fonts and the scrollbar can still clip a double-width glyph
     // at the edge. Keep a full wide-character cell as a safety gutter so the
     // remote PTY wraps before Chinese text reaches the visible boundary.
-    const cols = Math.max(2, Math.floor(dimensions.cols) - TERMINAL_SAFE_COLUMNS);
+    const safeColumns = innerWidth <= 480 ? 1 : TERMINAL_SAFE_COLUMNS;
+    const cols = Math.max(2, Math.floor(dimensions.cols) - safeColumns);
     const rows = Math.max(1, Math.floor(dimensions.rows));
     if (tab.terminal.cols !== cols || tab.terminal.rows !== rows) tab.terminal.resize(cols, rows);
   }
@@ -911,7 +964,7 @@
         renderServers();
       };
     });
-    list.querySelectorAll('[data-server]').forEach((button) => { button.onclick = (event) => { if (event.target.closest('[data-edit]')) return; openTab(button.dataset.server); if (innerWidth <= 760) setSidebarVisible(false); }; });
+    list.querySelectorAll('[data-server]').forEach((button) => { button.onclick = (event) => { if (event.target.closest('[data-edit]')) return; openTab(button.dataset.server); if (isMobileLayout()) setSidebarVisible(false); }; });
     list.querySelectorAll('[data-group-drag]').forEach((handle) => {
       handle.onpointerdown = (event) => handleServerGroupPointerDown(event, handle, list);
       handle.onpointermove = handleServerGroupPointerMove;
@@ -1061,7 +1114,7 @@
       // Only re-assert the live tail while the reader is still following it.
       fitTerminal(tab); sendResize(tab);
       tab.terminal.refresh(0, Math.max(0, tab.terminal.rows - 1)); scrollTerminalToBottom(tab, tab.id === state.activeTab);
-      tab.terminal.focus();
+      if (!isMobileLayout()) tab.terminal.focus();
     }));
   }
   function defaultApprovalModelId() {
@@ -1449,7 +1502,7 @@
   function terminalAtBottom(tab) {
     const terminal = tab?.terminal; const buffer = terminal?.buffer?.active;
     if (!buffer) return false;
-    return Number(buffer.viewportY) >= Number(buffer.baseY) + Number(terminal.rows || 0) - 1;
+    return Number(buffer.viewportY) >= Number(buffer.baseY);
   }
   // Whether the normal (main) buffer has scrollback above the live viewport.
   // xterm's public buffer only exposes baseY/viewportY (the internal ybase is
@@ -1518,7 +1571,7 @@
     target.addEventListener('touchmove', (event) => {
       const current = Number(event.touches?.[0]?.clientY);
       if (Number.isFinite(current) && Number.isFinite(touchY) && current !== touchY) {
-        const delta = current - touchY; touchY = current;
+        const delta = touchY - current; touchY = current;
         noteTerminalScrollIntent(tab, delta);
       }
     }, { passive:true });
@@ -1905,7 +1958,7 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
     const view = document.createElement('div');
     view.className = tab.id === state.activeTab ? 'session session-vnc' : 'session session-vnc hidden';
     view.dataset.sessionId = tab.id;
-    view.innerHTML = `<div class="vnc-wrap"><div class="vnc-stage"></div></div><div class="sftp-panel hidden">${sftpPanelMarkup()}</div><div class="session-bar"><span>${ICONS.desktop}${escapeHtml(server.name)} · Windows 远程桌面</span><span class="grow"></span><button class="ghost-btn session-action" data-sftp title="打开 SFTP 文件传输">${ICONS.sftp}<span>SFTP</span></button><button class="ghost-btn session-action" data-vnc-fs title="全屏"><span>全屏</span></button><button class="ghost-btn session-action" data-vnc-reconnect title="重新连接远程桌面">${ICONS.reconnect}<span>重新连接</span></button></div>`;
+    view.innerHTML = `<div class="vnc-wrap"><div class="vnc-stage"></div></div><div class="sftp-panel hidden">${sftpPanelMarkup()}</div><div class="session-bar"><span class="session-host-info">${ICONS.desktop}${escapeHtml(server.name)} · Windows 远程桌面</span><span class="grow"></span><button class="ghost-btn session-action" data-sftp title="打开 SFTP 文件传输">${ICONS.sftp}<span>SFTP</span></button><button class="ghost-btn session-action" data-vnc-fs title="全屏"><span>全屏</span></button><button class="ghost-btn session-action" data-vnc-reconnect title="重新连接远程桌面">${ICONS.reconnect}<span>重新连接</span></button></div>`;
     $('#content').appendChild(view);
     tab.view = view;
     const stage = $('.vnc-stage', view);
@@ -2071,14 +2124,211 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
   }
 
   function sendResize(tab) { if (!tab.restoring && tab.ws?.readyState === WebSocket.OPEN && tab.terminal) tab.ws.send(JSON.stringify({ type:'resize', cols:tab.terminal.cols, rows:tab.terminal.rows })); }
+  // Unified physics-based touch scroll engine for mobile terminals:
+  // coalesces high-frequency touchmove events into one scroll update per frame,
+  // applies frame-rate-independent inertial deceleration on touchend, and cleanly
+  // handles both local scrollback and full-screen alternate-buffer TUIs (Codex/vim/less).
+  function createTerminalTouchScroller({ element, getRowHeight, getScrollMode, onScrollLocal, onScrollWheel, onIntent, onDragEnd, nowFn = () => performance.now(), rafFn = (cb) => requestAnimationFrame(cb), cancelRafFn = (id) => cancelAnimationFrame(id) }) {
+    const MOVE_THRESHOLD = 6;
+    const VELOCITY_WINDOW_MS = 110;
+    const MIN_MOMENTUM_VELOCITY = 0.14;
+    const STOP_VELOCITY = 0.03;
+    const MAX_VELOCITY = 6.5;
+    let mode = 'idle'; // 'idle' | 'pending' | 'vertical' | 'horizontal'
+    let startX = 0; let startY = 0;
+    let lastX = 0; let lastY = 0;
+    let lastMoveTime = 0;
+    let pendingDelta = 0;
+    let pixelRemainder = 0;
+    let wheelRemainder = 0;
+    let dragFrame = null;
+    let momentumFrame = null;
+    let momentumVelocity = 0;
+    let momentumPrevTime = 0;
+    let momentumMode = 'local';
+    let samples = [];
+
+    const cancelDragFrame = () => { if (dragFrame !== null) { cancelRafFn(dragFrame); dragFrame = null; } };
+    const cancelMomentum = () => { if (momentumFrame !== null) { cancelRafFn(momentumFrame); momentumFrame = null; } momentumVelocity = 0; };
+
+    const applyDelta = (delta, scrollMode) => {
+      if (!Number.isFinite(delta) || delta === 0) return true;
+      const rowHeight = Math.max(8, Number(getRowHeight()) || 16);
+      if (scrollMode === 'local') {
+        pixelRemainder += delta;
+        const lines = Math.trunc(pixelRemainder / rowHeight);
+        if (lines === 0) return onScrollLocal(0, delta) !== false;
+        pixelRemainder -= lines * rowHeight;
+        const moved = onScrollLocal(lines, delta);
+        if (moved === false) { pixelRemainder = 0; return false; }
+        return true;
+      }
+      if (scrollMode === 'wheel') {
+        wheelRemainder += delta;
+        const step = Math.max(12, rowHeight * 1.3);
+        let ticks = 0;
+        while (Math.abs(wheelRemainder) >= step && ticks < 8) {
+          const dir = wheelRemainder > 0 ? 1 : -1;
+          wheelRemainder -= dir * step;
+          onScrollWheel(dir, rowHeight, lastX, lastY);
+          ticks += 1;
+        }
+        return true;
+      }
+      return false;
+    };
+
+    const flushPending = () => {
+      dragFrame = null;
+      if (!pendingDelta) return;
+      const delta = pendingDelta;
+      pendingDelta = 0;
+      const scrollMode = getScrollMode();
+      onIntent?.(delta);
+      applyDelta(delta, scrollMode);
+    };
+
+    const computeVelocity = (now) => {
+      while (samples.length > 1 && now - samples[0].t > VELOCITY_WINDOW_MS) samples.shift();
+      if (samples.length < 2) return 0;
+      const first = samples[0];
+      const last = samples[samples.length - 1];
+      const dt = Math.max(8, last.t - first.t);
+      return Math.max(-MAX_VELOCITY, Math.min(MAX_VELOCITY, (last.y - first.y) / dt));
+    };
+
+    const stepMomentum = (timestamp) => {
+      momentumFrame = null;
+      const now = Number.isFinite(timestamp) ? timestamp : nowFn();
+      const dt = Math.min(32, Math.max(4, now - momentumPrevTime));
+      momentumPrevTime = now;
+      const friction = momentumMode === 'wheel' ? 0.90 : 0.952;
+      momentumVelocity *= Math.pow(friction, dt / 16.667);
+      if (Math.abs(momentumVelocity) < STOP_VELOCITY) {
+        onDragEnd?.(momentumVelocity > 0);
+        momentumVelocity = 0;
+        return;
+      }
+      const delta = -momentumVelocity * dt;
+      onIntent?.(delta);
+      const currentMode = getScrollMode();
+      if (currentMode === 'none' || !applyDelta(delta, currentMode)) {
+        onDragEnd?.(delta < 0);
+        momentumVelocity = 0;
+        return;
+      }
+      momentumFrame = rafFn(stepMomentum);
+    };
+
+    const onTouchStart = (event) => {
+      cancelMomentum();
+      cancelDragFrame();
+      pendingDelta = 0;
+      if (!event.touches || event.touches.length !== 1) { mode = 'idle'; return; }
+      const touch = event.touches[0];
+      const now = nowFn();
+      startX = lastX = Number(touch.clientX) || 0;
+      startY = lastY = Number(touch.clientY) || 0;
+      lastMoveTime = now;
+      pixelRemainder = 0;
+      wheelRemainder = 0;
+      samples = [{ y: startY, t: now }];
+      mode = 'pending';
+    };
+
+    const onTouchMove = (event) => {
+      if (mode === 'idle' || mode === 'horizontal') return;
+      if (!event.touches || event.touches.length !== 1) { mode = 'idle'; cancelDragFrame(); return; }
+      const touch = event.touches[0];
+      const x = Number(touch.clientX) || 0;
+      const y = Number(touch.clientY) || 0;
+      const now = nowFn();
+
+      if (mode === 'pending') {
+        event.stopImmediatePropagation();
+        const totalDx = x - startX;
+        const totalDy = y - startY;
+        if (Math.hypot(totalDx, totalDy) < MOVE_THRESHOLD) return;
+        if (Math.abs(totalDx) > Math.abs(totalDy) * 1.15) { mode = 'horizontal'; return; }
+        mode = 'vertical';
+        lastX = x; lastY = y; lastMoveTime = now;
+        samples = [{ y: startY, t: samples[0]?.t || now }, { y, t: now }];
+        event.preventDefault();
+        pendingDelta += -(y - startY);
+        if (dragFrame === null) dragFrame = rafFn(flushPending);
+        return;
+      }
+
+      const stepY = y - lastY;
+      lastX = x; lastY = y; lastMoveTime = now;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      samples.push({ y, t: now });
+      while (samples.length > 8 && now - samples[0].t > VELOCITY_WINDOW_MS) samples.shift();
+      if (stepY !== 0) {
+        pendingDelta += -stepY;
+        if (dragFrame === null) dragFrame = rafFn(flushPending);
+      }
+    };
+
+    const onTouchEnd = () => {
+      if (mode !== 'vertical') { mode = 'idle'; cancelDragFrame(); pendingDelta = 0; return; }
+      mode = 'idle';
+      if (dragFrame !== null) { cancelDragFrame(); flushPending(); }
+      const now = nowFn();
+      const velocity = (now - lastMoveTime < 90) ? computeVelocity(now) : 0;
+      const scrollMode = getScrollMode();
+      if (scrollMode !== 'none' && Math.abs(velocity) >= MIN_MOMENTUM_VELOCITY) {
+        momentumMode = scrollMode;
+        momentumVelocity = velocity;
+        momentumPrevTime = now;
+        momentumFrame = rafFn(stepMomentum);
+      } else {
+        onDragEnd?.(velocity > 0);
+      }
+    };
+
+    element.addEventListener('touchstart', onTouchStart, { capture:true, passive:true });
+    element.addEventListener('touchmove', onTouchMove, { capture:true, passive:false });
+    element.addEventListener('touchend', onTouchEnd, { capture:true, passive:true });
+    element.addEventListener('touchcancel', onTouchEnd, { capture:true, passive:true });
+
+    return {
+      cancelMomentum,
+      dispose() {
+        cancelMomentum();
+        cancelDragFrame();
+        element.removeEventListener('touchstart', onTouchStart, { capture:true });
+        element.removeEventListener('touchmove', onTouchMove, { capture:true });
+        element.removeEventListener('touchend', onTouchEnd, { capture:true });
+        element.removeEventListener('touchcancel', onTouchEnd, { capture:true });
+      }
+    };
+  }
   function createTabView(tab) {
     const server = state.servers.find((item) => item.id === tab.serverId);
     if (tab.kind === 'vnc') return createVncTabView(tab, server);
-    const view = document.createElement('div'); view.className = tab.id === state.activeTab ? 'session' : 'session hidden'; view.dataset.sessionId = tab.id; view.innerHTML = `<div class="terminal-wrap"><div class="terminal"></div></div><div class="keybar"><button data-key="\u001b">ESC</button><button data-key="\t">TAB</button><button data-key="\u0003">CTRL+C</button><button data-key="\u0004">CTRL+D</button><button data-key="\u0009">⇥</button><button data-key="\u001b[A">↑</button><button data-key="\u001b[B">↓</button><button data-key="\u001b[D">←</button><button data-key="\u001b[C">→</button></div><div class="session-bar"><span>${escapeHtml(server.host)} · ${escapeHtml(server.username)}</span><span class="approval-badge hidden" role="button" tabindex="0" data-approval-history title="点击查看自动审批记录" aria-label="查看自动审批记录"></span><span class="grow"></span><button class="ghost-btn session-action" data-sftp title="打开 SFTP 文件管理">${ICONS.sftp}<span>SFTP</span></button><button class="ghost-btn session-action" data-reconnect title="重新连接 SSH 会话">${ICONS.reconnect}<span>重新连接</span></button></div><div class="sftp-panel hidden"><div class="sftp-toolbar"><button class="ghost-btn" data-up>←</button><input class="path-input" value="/" /><button class="ghost-btn" data-refresh>刷新</button><button class="ghost-btn" data-mkdir>新建目录</button><label class="ghost-btn" style="cursor:pointer">上传<input type="file" data-upload multiple hidden /></label><label class="ghost-btn" style="cursor:pointer">上传文件夹<input type="file" data-upload-directory webkitdirectory directory multiple hidden /></label><button class="ghost-btn" type="button" data-sftp-close title="关闭文件面板">关闭</button></div><div class="upload-status hidden" data-upload-status role="status" aria-live="polite"><div class="upload-meta"><span data-upload-label>准备上传</span><span class="upload-percent" data-upload-percent>0%</span><button class="secondary danger" type="button" data-upload-cancel>取消上传</button></div><progress data-upload-progress max="100" value="0"></progress><div class="upload-detail" data-upload-detail></div></div><div class="file-list"><div class="file-row head"><span>名称</span><span>大小</span><span>修改时间</span><span></span></div><div data-files></div></div></div>`;
+    const view = document.createElement('div'); view.className = tab.id === state.activeTab ? 'session' : 'session hidden'; view.dataset.sessionId = tab.id; view.innerHTML = `<div class="terminal-wrap"><div class="terminal"></div><button type="button" class="terminal-scroll-bottom hidden" data-scroll-bottom aria-label="回到底部" title="回到底部">↓ 回到底部</button></div><div class="keybar" role="toolbar" aria-label="快捷按键"><button type="button" data-key="\u001b">ESC</button><button type="button" data-key="\t">TAB</button><button type="button" data-ctrl-toggle aria-pressed="false" title="切换 Ctrl 组合键">CTRL</button><button type="button" data-key="\u0003">^C</button><button type="button" data-key="\u0004">^D</button><span class="keybar-sep" aria-hidden="true"></span><button type="button" data-key="\u001b[A" aria-label="方向上">↑</button><button type="button" data-key="\u001b[B" aria-label="方向下">↓</button><button type="button" data-key="\u001b[D" aria-label="方向左">←</button><button type="button" data-key="\u001b[C" aria-label="方向右">→</button><span class="keybar-sep" aria-hidden="true"></span><button type="button" data-key="/">/</button><button type="button" data-key="-">-</button><button type="button" data-key="|">|</button><button type="button" data-key="~">~</button><button type="button" data-key="\u001b[5~">PgUp</button><button type="button" data-key="\u001b[6~">PgDn</button><span class="keybar-sep" aria-hidden="true"></span><button type="button" data-paste-btn title="粘贴剪贴板">粘贴</button><button type="button" data-font-delta="-1" aria-label="缩小终端字号">A-</button><button type="button" data-font-delta="1" aria-label="放大终端字号">A+</button></div><div class="session-bar"><span class="session-host-info">${escapeHtml(server.host)} · ${escapeHtml(server.username)}</span><span class="approval-badge hidden" role="button" tabindex="0" data-approval-history title="点击查看自动审批记录" aria-label="查看自动审批记录"></span><span class="grow"></span><button class="ghost-btn session-action" data-sftp title="打开 SFTP 文件管理">${ICONS.sftp}<span>SFTP</span></button><button class="ghost-btn session-action" data-reconnect title="重新连接 SSH 会话">${ICONS.reconnect}<span>重新连接</span></button></div><div class="sftp-panel hidden"><div class="sftp-toolbar"><button class="ghost-btn" data-up aria-label="上一级目录">←</button><input class="path-input" value="/" /><button class="ghost-btn" data-refresh>刷新</button><button class="ghost-btn" data-mkdir>新建目录</button><label class="ghost-btn" style="cursor:pointer">上传<input type="file" data-upload multiple hidden /></label><label class="ghost-btn" style="cursor:pointer">上传文件夹<input type="file" data-upload-directory webkitdirectory directory multiple hidden /></label><button class="ghost-btn" type="button" data-sftp-close title="关闭文件面板">关闭</button></div><div class="upload-status hidden" data-upload-status role="status" aria-live="polite"><div class="upload-meta"><span data-upload-label>准备上传</span><span class="upload-percent" data-upload-percent>0%</span><button class="secondary danger" type="button" data-upload-cancel>取消上传</button></div><progress data-upload-progress max="100" value="0"></progress><div class="upload-detail" data-upload-detail></div></div><div class="file-list"><div class="file-row head"><span>名称</span><span>大小</span><span>修改时间</span><span></span></div><div data-files></div></div></div>`;
     $('#content').appendChild(view);
     tab.view = view;
+    tab.ctrlArmed = false;
     const terminalElement = $('.terminal', view);
-    tab.terminal = window.Terminal ? new window.Terminal({ cursorBlink:true, scrollback:10000, allowProposedApi:true, customGlyphs:true, fontSize:Math.max(11, Math.min(24, Number(state.user?.preferences?.terminalFontSize) || 13)), fontFamily:'"SFMono-Regular",Consolas,"Liberation Mono","Noto Sans Mono CJK SC",monospace', rescaleOverlappingGlyphs:true, rightClickSelectsWord:false, theme:{ background:'#0b1119', foreground:'#d8e4f0', cursor:'#66e3b4', selectionBackground:'#27536a' }, convertEol:false }) : null;
+    const scrollBottomBtn = $('[data-scroll-bottom]', view);
+    const ctrlToggleBtn = $('[data-ctrl-toggle]', view);
+    const setCtrlArmed = (armed) => {
+      tab.ctrlArmed = Boolean(armed);
+      if (ctrlToggleBtn) {
+        ctrlToggleBtn.classList.toggle('keybar-active', tab.ctrlArmed);
+        ctrlToggleBtn.setAttribute('aria-pressed', String(tab.ctrlArmed));
+      }
+    };
+    const updateScrollBottomButton = () => {
+      if (!scrollBottomBtn || !tab.terminal) return;
+      const buffer = tab.terminal.buffer?.active;
+      const show = Boolean(buffer && buffer.type === 'normal' && Number(buffer.baseY || 0) > 0 && (Number(buffer.baseY) - Number(buffer.viewportY)) >= 2);
+      scrollBottomBtn.classList.toggle('hidden', !show);
+    };
+    tab.terminal = window.Terminal ? new window.Terminal({ cursorBlink:true, scrollback:10000, allowProposedApi:true, customGlyphs:true, fontSize:effectiveTerminalFontSize(), fontFamily:'"SFMono-Regular",Consolas,"Liberation Mono","Noto Sans Mono CJK SC",monospace', rescaleOverlappingGlyphs:true, rightClickSelectsWord:false, theme:{ background:'#0b1119', foreground:'#d8e4f0', cursor:'#66e3b4', selectionBackground:'#27536a' }, convertEol:false }) : null;
     if (tab.terminal) {
       if (window.Unicode11Addon?.Unicode11Addon) {
         try {
@@ -2111,7 +2361,18 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
         return true;
       });
       if (tab.id === state.activeTab) requestAnimationFrame(() => requestAnimationFrame(() => { if (!view.classList.contains('hidden')) { syncActiveTerminalRenderer(tab); fitTerminal(tab); sendResize(tab); scrollTerminalToBottom(tab, true); } }));
-      tab.terminal.onData((data) => { if (tab.restoring) return; tab.followOutput = true; if (tab.ws?.readyState === WebSocket.OPEN) tab.ws.send(JSON.stringify({ type:'input', data:btoa(unescape(encodeURIComponent(data))) })); if (!terminalAtBottom(tab)) requestAnimationFrame(() => { if (tab.followOutput !== false && !terminalUserScrolling(tab)) { tab.terminal?.scrollToBottom?.(); tab.terminal?.refresh(0, Math.max(0, tab.terminal.rows - 1)); } }); });
+      tab.terminal.onData((rawData) => {
+        if (tab.restoring) return;
+        let data = rawData;
+        if (tab.ctrlArmed && typeof data === 'string' && data.length === 1) {
+          const code = data.charCodeAt(0);
+          if ((code >= 64 && code <= 95) || (code >= 97 && code <= 122)) data = String.fromCharCode(code & 0x1f);
+          setCtrlArmed(false);
+        }
+        tab.followOutput = true;
+        if (tab.ws?.readyState === WebSocket.OPEN) tab.ws.send(JSON.stringify({ type:'input', data:btoa(unescape(encodeURIComponent(data))) }));
+        if (!terminalAtBottom(tab)) requestAnimationFrame(() => { if (tab.followOutput !== false && !terminalUserScrolling(tab)) { tab.terminal?.scrollToBottom?.(); tab.terminal?.refresh(0, Math.max(0, tab.terminal.rows - 1)); updateScrollBottomButton(); } });
+      });
 
       // Scrolling the scrollback has to win against the live tail, otherwise the
       // view snaps back down on the next output chunk and upward wheel/touch
@@ -2263,6 +2524,7 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
         });
       };
       const syncTerminalFollowFromViewport = () => {
+        updateScrollBottomButton();
         if (Date.now() < scrollState.holdUntil) return;
         const following = terminalAtBottom(tab);
         tab.followOutput = following;
@@ -2315,34 +2577,54 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
       };
       if (!terminalElement._nextermHistoryTouchWired) {
         terminalElement._nextermHistoryTouchWired = true;
-        let touchX = 0; let touchY = 0; let touching = false;
-        terminalElement.addEventListener('touchstart', (event) => {
-          const touch = event.touches?.[0];
-          touching = Boolean(touch);
-          if (!touch) return;
-          touchX = Number(touch.clientX) || 0; touchY = Number(touch.clientY) || 0;
-        }, { capture:true, passive:true });
-        terminalElement.addEventListener('touchmove', (event) => {
-          // Local history scroll (main buffer) or, while a full-screen TUI owns
-          // the viewport with no main history, the TUI's own alternate-buffer
-          // scrollback - so swiping up in Codex pages its transcript.
-          const activeBuffer = tab.terminal?.buffer?.active;
-          const tuiScrollable = terminalUsesMouseReporting(tab) && !terminalScrollbackAvailable(tab) && activeBuffer?.type === 'alternate';
-          if (!useLocalHistoryScroll() && !tuiScrollable) return;
-          const touch = event.touches?.[0];
-          if (!touch) return;
-          const x = Number(touch.clientX) || 0; const y = Number(touch.clientY) || 0;
-          if (!touching) { touching = true; touchX = x; touchY = y; return; }
-          const dx = x - touchX; const dy = y - touchY; touchX = x; touchY = y;
-          if (Math.abs(dy) <= Math.abs(dx) || Math.abs(dy) < 2) return;
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          noteTerminalScrollIntent(tab, -dy);
-          scrollHistoryByPixels(-dy);
-        }, { capture:true, passive:false });
-        const endTouch = () => { touching = false; };
-        terminalElement.addEventListener('touchend', endTouch, { capture:true, passive:true });
-        terminalElement.addEventListener('touchcancel', endTouch, { capture:true, passive:true });
+        tab.touchScroller = createTerminalTouchScroller({
+          element: terminalElement,
+          getRowHeight: scrollRowHeight,
+          getScrollMode: () => {
+            const activeBuffer = tab.terminal?.buffer?.active;
+            if (!activeBuffer) return 'none';
+            if (activeBuffer.type === 'alternate') return Number(activeBuffer.baseY || 0) > 0 ? 'local' : 'wheel';
+            return Number(activeBuffer.baseY || 0) > 0 ? 'local' : 'none';
+          },
+          onScrollLocal: (lines, delta) => {
+            const activeBuffer = tab.terminal?.buffer?.active;
+            if (!activeBuffer) return false;
+            const beforeY = Number(activeBuffer.viewportY || 0);
+            const baseY = Number(activeBuffer.baseY || 0);
+            if ((delta < 0 && beforeY <= 0) || (delta > 0 && beforeY >= baseY)) {
+              tab.followOutput = terminalAtBottom(tab);
+              updateScrollBottomButton();
+              return false;
+            }
+            if (!lines) return true;
+            const page = Math.max(1, Number(tab.terminal?.rows || 1));
+            const clamped = Math.max(-page, Math.min(page, lines));
+            tab.terminal?.scrollLines?.(clamped);
+            tab.followOutput = terminalAtBottom(tab);
+            updateScrollBottomButton();
+            return true;
+          },
+          onScrollWheel: (dir, rowHeight, clientX, clientY) => {
+            const target = terminalElement.querySelector('.xterm-screen') || terminalElement;
+            try {
+              target.dispatchEvent(new WheelEvent('wheel', { deltaY: dir * rowHeight, deltaMode: 0, bubbles: true, cancelable: true, clientX, clientY }));
+            } catch { /* WheelEvent unavailable in non-browser environment */ }
+          },
+          onIntent: (delta) => { noteTerminalScrollIntent(tab, delta); },
+          onDragEnd: () => {
+            if (!terminalAtBottom(tab)) scrollState.holdUntil = Date.now() + 350;
+            updateScrollBottomButton();
+          }
+        });
+      }
+      if (scrollBottomBtn) {
+        scrollBottomBtn.onclick = () => {
+          tab.touchScroller?.cancelMomentum?.();
+          scrollState.holdUntil = 0;
+          tab.followOutput = true;
+          tab.terminal?.scrollToBottom?.();
+          updateScrollBottomButton();
+        };
       }
       attachViewportFollow();
       tab.terminal.onScroll(() => { attachViewportFollow(); syncTerminalFollowFromViewport(); });
@@ -2367,7 +2649,23 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
       tab.resizeObserver = resizeObserver;
       if (document.fonts?.ready) document.fonts.ready.then(() => { if (tab.id === state.activeTab) { clearTerminalTextureAtlas(tab); scheduleTerminalFit(tab); } });
     }
-    view.querySelectorAll('[data-key]').forEach((button) => button.onclick = () => { if (tab.restoring) return; const value = button.dataset.key; tab.terminal?.focus(); if (tab.ws?.readyState === WebSocket.OPEN) tab.ws.send(JSON.stringify({ type:'input', data:btoa(unescape(encodeURIComponent(value))) })); });
+    view.querySelectorAll('.keybar button').forEach((button) => {
+      // Prevent tapping keybar buttons from blurring xterm's hidden textarea,
+      // which would cause the mobile virtual keyboard to flicker closed.
+      button.addEventListener('mousedown', (event) => event.preventDefault());
+    });
+    if (ctrlToggleBtn) ctrlToggleBtn.onclick = () => { setCtrlArmed(!tab.ctrlArmed); };
+    const pasteBtn = $('[data-paste-btn]', view);
+    if (pasteBtn) pasteBtn.onclick = () => { if (!tab.restoring) void pasteClipboardToTerminal(tab); };
+    view.querySelectorAll('[data-font-delta]').forEach((button) => {
+      button.onclick = () => adjustMobileTerminalFontSize(Number(button.dataset.fontDelta) || 0);
+    });
+    view.querySelectorAll('[data-key]').forEach((button) => button.onclick = () => {
+      if (tab.restoring) return;
+      const value = button.dataset.key;
+      if (tab.ctrlArmed) setCtrlArmed(false);
+      if (tab.ws?.readyState === WebSocket.OPEN) tab.ws.send(JSON.stringify({ type:'input', data:btoa(unescape(encodeURIComponent(value))) }));
+    });
     const toggleSftp = async (open = !tab.sftp) => {
       tab.sftp = open;
       const panel = $('.sftp-panel', view);
@@ -2936,7 +3234,7 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
     $('[data-avatar-remove]', backdrop).onclick = () => { editor.image = null; editor.removed = true; editor.zoom = 1; editor.offsetX = 0; editor.offsetY = 0; zoomInput.value = '1'; drawAvatar(); };
     const terminalSize = $('[name="terminalFontSize"]', form); terminalSize.oninput = () => { $('[data-terminal-size]', form).textContent = `${terminalSize.value} px`; };
     backdrop.querySelectorAll('[data-close]').forEach((button) => button.onclick = () => backdrop.remove()); $('[data-approval-settings]', backdrop).onclick = () => { backdrop.remove(); openApprovalSettings(); }; $('[data-security-settings]', backdrop).onclick = () => { backdrop.remove(); openSecurityModal(); };
-    form.onsubmit = async (event) => { event.preventDefault(); const error = $('[data-settings-error]', form); error.textContent = ''; const avatar = editor.image ? canvas.toDataURL('image/jpeg', 0.88) : ''; try { const result = await api('/api/auth/profile', { method:'PUT', body:JSON.stringify({ avatar, preferences:{ fontFamily:fontSelect.value, terminalFontSize:Number(terminalSize.value) } }) }); state.user = result.user; renderUserHeader(); backdrop.remove(); notify('个人设置已保存'); } catch (e) { error.textContent = e.message; } };
+    form.onsubmit = async (event) => { event.preventDefault(); const error = $('[data-settings-error]', form); error.textContent = ''; const avatar = editor.image ? canvas.toDataURL('image/jpeg', 0.88) : ''; try { const result = await api('/api/auth/profile', { method:'PUT', body:JSON.stringify({ avatar, preferences:{ fontFamily:fontSelect.value, terminalFontSize:Number(terminalSize.value) } }) }); state.user = result.user; localStorage.removeItem(MOBILE_FONT_STORAGE_KEY); renderUserHeader(); backdrop.remove(); notify('个人设置已保存'); } catch (e) { error.textContent = e.message; } };
   }
   async function openSecurityModal() {
     let status; try { status = await api('/api/auth/2fa/status'); } catch (e) { notify(e.message, 'error'); return; }
@@ -3116,7 +3414,44 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
   });
   document.addEventListener('click', (event) => { if (!event.target.closest('.tab-context-menu')) { dismissTabContextMenu(); dismissServerPicker(); } });
   window.addEventListener('blur', () => { dismissTabContextMenu(); dismissServerPicker(); if (tabDrag) { const wasDragging = tabDrag.dragging; stopTabDrag(); if (wasDragging) renderTabs(); } });
-  window.addEventListener('resize', () => { dismissTabContextMenu(); dismissServerPicker(); updateTabOverflowControls(); if (tabDrag) { const wasDragging = tabDrag.dragging; stopTabDrag(); if (wasDragging) renderTabs(); } });
+  let lastMobileLayoutMode = isMobileLayout();
+  let lastViewportHeight = 0;
+  function syncMobileViewport() {
+    const vv = window.visualViewport;
+    const height = Math.round(vv ? vv.height : window.innerHeight);
+    if (height > 0 && height !== lastViewportHeight) {
+      lastViewportHeight = height;
+      document.documentElement.style.setProperty('--app-height', `${height}px`);
+    }
+    const mobile = isMobileLayout();
+    const keyboardOpen = mobile && Boolean(vv) && (window.innerHeight - height) > 120;
+    document.documentElement.classList.toggle('keyboard-open', keyboardOpen);
+    if (keyboardOpen && window.scrollY > 0) window.scrollTo(0, 0);
+    if (mobile !== lastMobileLayoutMode) {
+      lastMobileLayoutMode = mobile;
+      if (!mobile && state.sidebarOpen) setSidebarVisible(false);
+      if (state.user) applyUserPreferences();
+    } else if (state.user && mobile) {
+      const targetFont = effectiveTerminalFontSize();
+      const activeTabObj = state.activeTab ? state.tabs.get(state.activeTab) : null;
+      if (activeTabObj?.terminal && activeTabObj.terminal.options.fontSize !== targetFont) applyUserPreferences();
+    }
+    const active = state.activeTab ? state.tabs.get(state.activeTab) : null;
+    if (active?.kind === 'ssh' && active.terminal) {
+      scheduleTerminalFit(active);
+      if (keyboardOpen && active.followOutput !== false) requestAnimationFrame(() => scrollTerminalToBottom(active, false));
+    }
+  }
+  syncMobileViewport();
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncMobileViewport);
+    window.visualViewport.addEventListener('scroll', syncMobileViewport);
+  }
+  window.addEventListener('orientationchange', () => { setTimeout(syncMobileViewport, 120); setTimeout(syncMobileViewport, 320); });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && state.sidebarOpen && isMobileLayout()) setSidebarVisible(false);
+  });
+  window.addEventListener('resize', () => { syncMobileViewport(); dismissTabContextMenu(); dismissServerPicker(); updateTabOverflowControls(); if (tabDrag) { const wasDragging = tabDrag.dragging; stopTabDrag(); if (wasDragging) renderTabs(); } });
   // Double-click a server item to edit it.
   document.addEventListener('dblclick', (event) => { const item = event.target.closest('[data-server]'); if (!item) return; const server = state.servers.find((entry) => entry.id === item.dataset.server); if (server) openServerModal(server); });
   function resumeSessions() {
