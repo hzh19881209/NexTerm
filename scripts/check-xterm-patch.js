@@ -1,12 +1,15 @@
-// 校验 public/vendor/xterm.js 的 Codex 备用缓冲区补丁完整且语法正确。
+// 校验 public/vendor/xterm.js 完整、语法正确且不含会破坏 vim/TUI 的旧补丁。
 // 用法：node scripts/check-xterm-patch.js
-// 1. 补丁 1（alt-scrollback）：备用缓冲区保留 scrollback（alt buffer 的 Buffer
-//    构造 hasScrollback=true）；
-// 2. 补丁 3（alt-history）：TUI 退出时把会话历史刷入主缓冲区 scrollback；
-// 3. IIFE 语法解析（优先 esbuild，缺失时回退 node:vm / new Function）。
+// 校验项：
+//   1. 备用缓冲区保持官方 hasScrollback=false（保证 vim/less/man 等未开启鼠标上报的
+//      备用屏程序可通过 Alternate Scroll Mode 接收滚轮方向键）；
+//   2. 包含原生 !this.buffer.hasScrollback 备用屏滚轮转方向键逻辑；
+//   3. 不含已废弃的 _nextermFlushAltText / _nextermAccumAltLine（避免退出 vim 后
+//      主屏左下角残留内容并破坏 restoreCursor）；
+//   4. 不含已废弃的 wheel-local 补丁（避免 Codex 滚轮异常）；
+//   5. 产物语法可正常解析。
 const fs = require('fs');
 const path = require('path');
-const { spawnSync } = require('child_process');
 
 const root = path.resolve(__dirname, '..');
 const file = path.join(root, 'public', 'vendor', 'xterm.js');
@@ -17,51 +20,43 @@ if (!fs.existsSync(file)) {
 const code = fs.readFileSync(file, 'utf8');
 let ok = true;
 
-// 补丁 1：alt buffer 的 Buffer 构造 hasScrollback=true。esbuild 会重命名
-// Buffer 类，但属性名和构造参数会保留。
-const hasAltScrollback = /this\._alt = new [\w$]+\(true, this\._optionsService, this\._bufferService\)/.test(code);
-if (!hasAltScrollback) {
-  console.error('[check-xterm-patch] 补丁 1（备用缓冲区 scrollback）未生效：产物中 _alt 仍不是 hasScrollback=true');
+// 1. 禁止把 alt buffer 的 hasScrollback 改成 true（否则破坏 vim/less/man 滚轮）。
+const hasStandardAltBuffer = /this\._alt\s*=\s*new\s+[\w$.]+\(\s*(?:false|!1)\s*,\s*this\._optionsService\s*,\s*this\._bufferService\s*\)/.test(code);
+const hasPatchedAltBuffer = /this\._alt\s*=\s*new\s+[\w$.]+\(\s*(?:true|!0)\s*,\s*this\._optionsService\s*,\s*this\._bufferService\s*\)/.test(code)
+  || code.includes('nexterm-alt-scrollback');
+if (!hasStandardAltBuffer || hasPatchedAltBuffer) {
+  console.error('[check-xterm-patch] 检测到非标准备用缓冲区（alt hasScrollback 必须保持 false，否则 vim/less 鼠标滚轮失效）');
   ok = false;
 }
 
-// 曾经的自定义 wheel 补丁在 sendEvent 普通函数里读取 this.element，严格模式下
-// this 为 undefined，会导致 Codex 下滚时报 "Cannot read properties of undefined
-// (reading 'element')"。这里防止该补丁被误加回来。
+// 2. 确认包含原生备用屏滚轮转方向键逻辑。
+if (!code.includes('!this.buffer.hasScrollback')) {
+  console.error('[check-xterm-patch] 未找到原生 Alternate Scroll Mode（!this.buffer.hasScrollback）逻辑');
+  ok = false;
+}
+
+// 3. 禁止旧补丁 3（alt→normal 刷入主屏），否则退出 vim 左下角残留内容且光标错位。
+if (code.includes('_nextermAccumAltLine') || code.includes('_nextermFlushAltText')) {
+  console.error('[check-xterm-patch] 检测到已废弃的 alt-history 补丁（_nextermFlushAltText），会导致退出 vim 后主屏左下角残留内容');
+  ok = false;
+}
+
+// 4. 禁止旧 wheel-local 补丁。
 const buggyWheelPatch = 'this.element && this.element.classList.contains("enable-mouse-events") && this._bufferService.buffer.type === "alternate"';
 if (code.includes(buggyWheelPatch) || code.includes('nexterm-wheel-local')) {
-  console.error('[check-xterm-patch] 检测到已废弃的 wheel-local 补丁；Codex 的滚轮必须交回 TUI 处理');
+  console.error('[check-xterm-patch] 检测到已废弃的 wheel-local 补丁；TUI 的滚轮必须交回终端处理');
   ok = false;
 }
 
-// 补丁 3：备用缓冲区历史累积到主缓冲区（Codex 运行中可上翻）。
-// 累积方法 _nextermAccumAltLine/_nextermFlushAltText 与 scroll() 钩子应进入产物。
-const hasAltAccum = code.includes('_nextermAccumAltLine') && code.includes('_nextermFlushAltText');
-if (!hasAltAccum) {
-  console.error('[check-xterm-patch] 补丁 3（备用缓冲区历史累积）未进入产物：未发现 _nextermAccumAltLine/_nextermFlushAltText');
-  ok = false;
-}
-
-// 语法解析：优先 esbuild（若可用），否则用 new Function 粗校验 IIFE 可解析。
+// 5. 语法校验。
 if (ok) {
-  let parsed = false;
-  const localEsbuild = path.join(root, 'node_modules', '.bin', process.platform === 'win32' ? 'esbuild.cmd' : 'esbuild');
-  if (fs.existsSync(localEsbuild)) {
-    const r = spawnSync(localEsbuild, [file, '--bundle', '--format=iife', '--outfile=/dev/null', '--log-level=error']);
-    parsed = r.status === 0;
-  } else if (spawnSync('esbuild', ['--version'], { stdio: 'ignore' }).status === 0) {
-    const r = spawnSync('esbuild', [file, '--bundle', '--format=iife', '--outfile=/dev/null', '--log-level=error']);
-    parsed = r.status === 0;
-  }
-  if (!parsed) {
-    // 回退：用 new Function 校验整体可解析（IIFE 形式）。
-    try { new Function(code); parsed = true; } catch (e) { parsed = false; }
-  }
-  if (!parsed) {
-    console.error('[check-xterm-patch] xterm.js 语法解析失败');
+  try {
+    new Function(code);
+  } catch (error) {
+    console.error(`[check-xterm-patch] xterm.js 语法解析失败：${error.message}`);
     ok = false;
   }
 }
 
 if (!ok) process.exit(1);
-console.log('[check-xterm-patch] xterm.js 补丁完整且语法正确（alt-scrollback + alt-history）');
+console.log('[check-xterm-patch] xterm.js 校验通过（标准 alt buffer + Alternate Scroll Mode + 无主屏残留补丁）');

@@ -1168,3 +1168,174 @@ test('mobile SFTP panel layering, touch-safe upload inputs, and two-stage upload
   assert.match(serverSource, /sftp\.fastPut/);
   assert.match(serverSource, /app\.patch\('\/api\/evolutions\/:id\/status'/);
 });
+
+test('vim alternate screen preserves mouse wheel arrow scroll and leaves zero residue on exit', async (t) => {
+  const xtermVendor = fs.readFileSync(path.join(__dirname, '../public/vendor/xterm.js'), 'utf8');
+  const appSourceText = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  const htmlText = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
+
+  // 1. xterm.js must keep standard alt buffer (hasScrollback=false) so vim/less/man
+  //    without mouse reporting receive arrow keys via Alternate Scroll Mode.
+  assert.match(xtermVendor, /this\._alt\s*=\s*new\s+[\w$.]+\(\s*(?:false|!1)\s*,\s*this\._optionsService\s*,\s*this\._bufferService\s*\)/);
+  assert.ok(xtermVendor.includes('!this.buffer.hasScrollback'), 'xterm.js must retain native Alternate Scroll Mode');
+  assert.ok(!xtermVendor.includes('_nextermFlushAltText'), 'removed alt->normal flush patch must not return');
+  assert.ok(!xtermVendor.includes('nexterm-alt-scrollback'), 'removed alt-scrollback patch must not return');
+  assert.ok(!appSourceText.includes('codexReplayStart'), 'dead codexReplay write wrapper must be removed');
+  assert.match(appSourceText, /onBufferChange/);
+  assert.match(htmlText, /\/vendor\/xterm\.js\?v=/, 'xterm.js script URL must carry a cache-busting query');
+
+  // 2. Simulate shell -> vim (1049h) -> scroll 40 lines -> :q (1049l): normal screen
+  //    (especially bottom-left corner) and cursor must restore cleanly with zero residue.
+  const term = terminal(t, 80, 24);
+  await write(term, 'user@linux:~$ echo hello\r\nhello\r\nuser@linux:~$ vim demo.txt\r\n');
+  const beforeLines = content(term);
+  const beforeCursorX = term.buffer.active.cursorX;
+  const beforeCursorY = term.buffer.active.cursorY;
+  const beforeBaseY = term.buffer.active.baseY;
+
+  await write(term, '\x1b[?1049h\x1b[?1h\x1b[2J\x1b[H');
+  assert.equal(term.buffer.active.type, 'alternate');
+  // Scroll 40 lines inside vim's alternate buffer
+  let vimOutput = '';
+  for (let i = 1; i <= 40; i += 1) vimOutput += `VIM_FILE_CONTENT_LINE_${i}\r\n`;
+  await write(term, vimOutput);
+  // Vim :q exit sequence
+  await write(term, '\x1b[24;1H\x1b[K\x1b[24;1H:q\r\x1b[24;1H\x1b[K\x1b[?1l\x1b[?1049l');
+
+  assert.equal(term.buffer.active.type, 'normal');
+  assert.equal(term.buffer.active.baseY, beforeBaseY);
+  assert.equal(term.buffer.active.cursorX, beforeCursorX);
+  assert.equal(term.buffer.active.cursorY, beforeCursorY);
+  assert.deepEqual(content(term), beforeLines);
+  assert.ok(!content(term).some((line) => line.includes('VIM_FILE_CONTENT_LINE_')), 'no vim content may linger on main screen');
+});
+
+test('background/hidden tabs pause streaming output and resync in one snapshot on return', async (t) => {
+  const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+  const streamCode = serverSource.slice(
+    serverSource.indexOf('function sendSession('),
+    serverSource.indexOf('function destroySshSession(')
+  );
+  const sent = [];
+  const ws = { OPEN: 1, readyState: 1, bufferedAmount: 0 };
+  const scr = screen(t, 80, 24);
+  const session = {
+    id: 's1',
+    ws,
+    screen: scr,
+    destroyed: false,
+    clientHidden: true,
+    missedOutputWhileHidden: false,
+    backpressureSkipped: false,
+    snapshotPending: null,
+    lastHiddenStatusSig: '',
+    hiddenStatusTimer: null,
+    backpressureTimer: null,
+    stream: { pause() {}, resume() {}, stderr: { pause() {}, resume() {} } }
+  };
+  const serverCtx = vm.createContext({
+    Buffer,
+    Symbol,
+    setTimeout,
+    clearTimeout,
+    now: () => '2026-12-07T10:00:00Z',
+    sendSocket: (_ws, message) => sent.push(message),
+    sessionPromptState: () => ({ inputRequired: false, codexActive: false, codexCompleted: true, codexIdle: true, completionKey: 'Worked for 10m' })
+  });
+  vm.runInContext(streamCode, serverCtx);
+
+  // While hidden, 300 rapid Codex timer redraws must NOT send 300 output frames
+  for (let i = 1; i <= 300; i += 1) {
+    serverCtx.rememberOutput(session, Buffer.from(`\x1b[2J\x1b[HWorking (${i}s)...`));
+  }
+  serverCtx.rememberOutput(session, Buffer.from('\x1b[2J\x1b[HWorked for 5m 00s\r\nDone!'));
+  await new Promise((resolve) => scr.flush(resolve));
+  if (session.hiddenStatusTimer) clearTimeout(session.hiddenStatusTimer);
+
+  const outputsWhileHidden = sent.filter((m) => m.type === 'output');
+  assert.equal(outputsWhileHidden.length, 0, 'hidden session must not flood client with output frames');
+  assert.equal(session.missedOutputWhileHidden, true);
+
+  // Returning to foreground triggers a single authoritative snapshot
+  session.clientHidden = false;
+  serverCtx.sendSessionSnapshot(session, ws);
+  await new Promise((resolve) => scr.flush(resolve));
+
+  const snapshots = sent.filter((m) => m.type === 'snapshot');
+  assert.equal(snapshots.length, 1, 'return from background should deliver exactly one snapshot');
+  const dest = terminal(t, 80, 24);
+  await restore(dest, snapshots[0]);
+  assert.equal(content(dest)[0], 'Worked for 5m 00s');
+  assert.equal(content(dest)[1], 'Done!');
+
+  // Exercise frontend hidden/resync & backlog clearing helpers
+  const appSourceText = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  const clientCode = appSourceText.slice(
+    appSourceText.indexOf('  const CLIENT_WRITE_BACKLOG_BYTES'),
+    appSourceText.indexOf('  function connectTab(')
+  );
+  const wsSent = [];
+  const doc = { hidden: false };
+  const wb = { _writeBuffer: ['stale-1', 'stale-2'], _callbacks: [null, null], _pendingData: 1024, _bufferOffset: 0 };
+  const writes = [];
+  const fakeTerminal = {
+    rows: 24,
+    cols: 80,
+    element: { style: {} },
+    _core: { _writeBuffer: wb },
+    resize() {},
+    refresh() {},
+    write(data, cb) { writes.push({ data, cb }); }
+  };
+  const tab = {
+    id: 'tab-1',
+    kind: 'ssh',
+    connected: true,
+    ws: { readyState: 1, send: (raw) => wsSent.push(JSON.parse(raw)) },
+    terminal: fakeTerminal,
+    lastSeq: 0
+  };
+  const clientCtx = vm.createContext({
+    document: doc,
+    WebSocket: { OPEN: 1 },
+    Uint8Array,
+    atob,
+    Date,
+    Number,
+    Array,
+    setTimeout,
+    clearTimeout,
+    requestAnimationFrame: (fn) => fn(),
+    state: { activeTab: 'tab-1', tabs: new Map([['tab-1', tab]]) },
+    fitTerminal: () => {},
+    sendResize: () => {},
+    scrollTerminalToBottom: () => {},
+    trackTabOutput: () => {},
+    detectTerminalExit: () => {},
+    refreshTerminalTail: () => {}
+  });
+  vm.runInContext(clientCode, clientCtx);
+
+  // Hide page -> notifies server and drops in-flight output without queuing into xterm
+  doc.hidden = true;
+  clientCtx.syncAllTabStreamVisibility();
+  assert.deepEqual(wsSent[0], { type: 'visibility', hidden: true });
+  clientCtx.enqueueTerminalOutput(tab, new Uint8Array([65, 66]), () => true);
+  assert.equal(writes.length, 0, 'output arriving while hidden must not enter terminal.write');
+  assert.equal(tab.needsSnapshotResync, true);
+
+  // Return to foreground -> clears stale xterm WriteBuffer and requests forced snapshot
+  doc.hidden = false;
+  clientCtx.syncAllTabStreamVisibility();
+  assert.deepEqual(wsSent[1], { type: 'visibility', hidden: false, forceSnapshot: true });
+  assert.equal(wb._writeBuffer.length, 0, 'stale xterm write queue must be cleared before resync');
+  assert.equal(tab.awaitingSnapshotResync, true);
+
+  // Snapshot arrives -> clears resync flag and writes single snapshot frame
+  clientCtx.restoreTerminalSnapshot(tab, snapshots[0], () => true);
+  assert.equal(tab.awaitingSnapshotResync, false);
+  assert.equal(writes.length, 1);
+  writes[0].cb();
+  assert.equal(tab.restoring, false);
+  if (tab.resyncGuardTimer) clearTimeout(tab.resyncGuardTimer);
+});

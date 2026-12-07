@@ -2142,6 +2142,63 @@ function sendSocket(ws, message) {
   try { ws.send(JSON.stringify(message)); } catch { /* the peer may be closing */ }
 }
 function sendSession(session, message) { sendSocket(session.ws, message); }
+const WS_BACKPRESSURE_HIGH_WATER = 512 * 1024;
+const WS_BACKPRESSURE_LOW_WATER = 64 * 1024;
+function clearSessionStreamTimers(session) {
+  if (!session) return;
+  if (session.hiddenStatusTimer) { clearTimeout(session.hiddenStatusTimer); session.hiddenStatusTimer = null; }
+  if (session.backpressureTimer) { clearTimeout(session.backpressureTimer); session.backpressureTimer = null; }
+}
+function pushHiddenSessionStatus(session) {
+  if (!session || session.destroyed || !session.clientHidden || !session.ws) return;
+  const analyzed = sessionPromptState(session);
+  const status = {
+    inputRequired: Boolean(analyzed.inputRequired),
+    codexActive: Boolean(analyzed.codexActive),
+    codexCompleted: Boolean(analyzed.codexCompleted),
+    codexIdle: Boolean(analyzed.codexIdle),
+    completionKey: String(analyzed.completionKey || '')
+  };
+  const sig = `${status.inputRequired ? 1 : 0}|${status.codexActive ? 1 : 0}|${status.codexCompleted ? 1 : 0}|${status.codexIdle ? 1 : 0}|${status.completionKey}`;
+  if (sig === session.lastHiddenStatusSig) return;
+  session.lastHiddenStatusSig = sig;
+  sendSession(session, { type:'status', status });
+}
+function scheduleHiddenStatusPush(session) {
+  if (!session || session.destroyed || !session.clientHidden || session.hiddenStatusTimer) return;
+  session.hiddenStatusTimer = setTimeout(() => {
+    session.hiddenStatusTimer = null;
+    pushHiddenSessionStatus(session);
+  }, 800);
+}
+function scheduleBackpressureResync(session) {
+  if (!session || session.destroyed || session.clientHidden || !session.backpressureSkipped || session.backpressureTimer) return;
+  session.backpressureTimer = setTimeout(() => {
+    session.backpressureTimer = null;
+    if (!session || session.destroyed || session.clientHidden || !session.backpressureSkipped) return;
+    const ws = session.ws;
+    if (!ws || ws.readyState !== ws.OPEN) return;
+    if (ws.bufferedAmount > WS_BACKPRESSURE_LOW_WATER) {
+      scheduleBackpressureResync(session);
+      return;
+    }
+    session.backpressureSkipped = false;
+    sendSessionSnapshot(session, ws);
+  }, 250);
+}
+function sendSessionSnapshot(session, ws) {
+  if (!session || session.destroyed || !session.screen || !ws || session.ws !== ws) return;
+  const pending = Symbol('snapshot');
+  session.snapshotPending = pending;
+  session.missedOutputWhileHidden = false;
+  session.backpressureSkipped = false;
+  if (session.backpressureTimer) { clearTimeout(session.backpressureTimer); session.backpressureTimer = null; }
+  session.screen.snapshot((snapshot) => {
+    if (session.destroyed || session.ws !== ws || session.snapshotPending !== pending) return;
+    sendSocket(ws, { type:'snapshot', ...snapshot });
+    session.snapshotPending = null;
+  });
+}
 function rememberOutput(session, data) {
   session.lastOutputAt = now();
   const bytes = Buffer.from(data);
@@ -2155,7 +2212,17 @@ function rememberOutput(session, data) {
     session.pendingOutputBytes -= bytes.length;
     // Earlier writes are included in the pending snapshot. Writes queued after
     // its barrier are delivered live, after the snapshot, exactly once.
-    if (!session.snapshotPending) sendSession(session, { type:'output', seq, data:bytes.toString('base64') });
+    if (!session.snapshotPending) {
+      if (session.clientHidden) {
+        session.missedOutputWhileHidden = true;
+        if (typeof scheduleHiddenStatusPush === 'function') scheduleHiddenStatusPush(session);
+      } else if (session.backpressureSkipped || (session.ws && session.ws.bufferedAmount >= WS_BACKPRESSURE_HIGH_WATER)) {
+        session.backpressureSkipped = true;
+        if (typeof scheduleBackpressureResync === 'function') scheduleBackpressureResync(session);
+      } else {
+        sendSession(session, { type:'output', seq, data:bytes.toString('base64') });
+      }
+    }
     if (session.outputPaused && session.pendingOutputBytes <= 128 * 1024) {
       session.outputPaused = false;
       session.stream?.resume(); session.stream?.stderr?.resume();
@@ -2597,6 +2664,7 @@ function destroySshSession(session, reason = 'closed') {
   if (!session || session.destroyed) return;
   session.destroyed = true;
   if (session.approvalTimer) { clearTimeout(session.approvalTimer); session.approvalTimer = null; }
+  clearSessionStreamTimers(session);
   session.approvalResolving = false;
   session.screen?.dispose();
   if (session.detachTimer) clearTimeout(session.detachTimer);
@@ -2609,6 +2677,11 @@ function destroySshSession(session, reason = 'closed') {
 function detachSshSession(session) {
   if (!session || session.destroyed) return;
   session.ws = null;
+  session.clientHidden = false;
+  session.missedOutputWhileHidden = false;
+  session.backpressureSkipped = false;
+  session.lastHiddenStatusSig = '';
+  clearSessionStreamTimers(session);
   session.detachedAt = now();
   if (session.detachTimer) clearTimeout(session.detachTimer);
   session.detachTimer = setTimeout(() => destroySshSession(session, 'idle-timeout'), SSH_SESSION_GRACE_MS);
@@ -2631,14 +2704,13 @@ function attachSshSession(session, ws, cols, rows) {
   }
   session.ws = ws;
   session.detachedAt = '';
-  const pending = Symbol('snapshot');
-  session.snapshotPending = pending;
+  session.clientHidden = false;
+  session.missedOutputWhileHidden = false;
+  session.backpressureSkipped = false;
+  session.lastHiddenStatusSig = '';
+  clearSessionStreamTimers(session);
   resizeSshSession(session, cols, rows);
-  session.screen.snapshot((snapshot) => {
-    if (session.ws !== ws || session.snapshotPending !== pending) return;
-    sendSocket(ws, { type:'snapshot', ...snapshot });
-    session.snapshotPending = null;
-  });
+  sendSessionSnapshot(session, ws);
 }
 function normalizeInitialCwd(value) {
   const directory = String(value || '');
@@ -2891,7 +2963,7 @@ function attachVncSession(session, ws) {
 function createSshSession({ sessionId, ownerId, serverId, ws, cols, rows, initialCwd }) {
   const target = findServer(serverId);
   const directory = normalizeInitialCwd(initialCwd);
-  const session = { id: sessionId, ownerId, serverId, ws, client: null, stream: null, connected: false, destroyed: false, seq: 0, screen: null, snapshotPending: null, detachTimer: null, tabId: String(ws?.tabId || '').slice(0, 64), tabName: String(ws?.tabName || '').slice(0, 80), approval: { enabled:false, modelId:'', rememberAll:false, attempts:0 }, approvalGeneration: 0, approvalStopReason: '', approvalTimer: null, approvalFrames: 0, approvalLastScreen: '', approvalPending: null, approvalResolving: false, approvalLastActedKey: '', approvalLastActedScreenHash: '', approvalLastActedAt: 0, approvalSamePromptCount: 0, approvalHighRiskPrompt: null, highRiskInput: '', lastApprovalAt: '', lastApprovalKeys: '', initialCwd: directory, currentDirectory: directory, shellPid: null, startupParsed: false, startupBuffer: Buffer.alloc(0), createdAt: now(), lastOutputAt: '', detachedAt: '' };
+  const session = { id: sessionId, ownerId, serverId, ws, client: null, stream: null, connected: false, destroyed: false, seq: 0, screen: null, snapshotPending: null, clientHidden: false, missedOutputWhileHidden: false, backpressureSkipped: false, hiddenStatusTimer: null, backpressureTimer: null, lastHiddenStatusSig: '', detachTimer: null, tabId: String(ws?.tabId || '').slice(0, 64), tabName: String(ws?.tabName || '').slice(0, 80), approval: { enabled:false, modelId:'', rememberAll:false, attempts:0 }, approvalGeneration: 0, approvalStopReason: '', approvalTimer: null, approvalFrames: 0, approvalLastScreen: '', approvalPending: null, approvalResolving: false, approvalLastActedKey: '', approvalLastActedScreenHash: '', approvalLastActedAt: 0, approvalSamePromptCount: 0, approvalHighRiskPrompt: null, highRiskInput: '', lastApprovalAt: '', lastApprovalKeys: '', initialCwd: directory, currentDirectory: directory, shellPid: null, startupParsed: false, startupBuffer: Buffer.alloc(0), createdAt: now(), lastOutputAt: '', detachedAt: '' };
   resizeSshSession(session, cols, rows);
   session.screen = new TerminalScreen(session.cols, session.rows);
   sshSessions.set(session.id, session);
@@ -3058,6 +3130,28 @@ wss.on('connection', (ws, authContext) => {
       } else if (message.type === 'resize') {
         const session = sshSessions.get(boundSessionId);
         if (session?.ownerId === ownerId && session.ws === ws) resizeSshSession(session, message.cols, message.rows);
+      } else if (message.type === 'visibility') {
+        const session = sshSessions.get(boundSessionId);
+        if (!session || session.ownerId !== ownerId || session.ws !== ws) return;
+        const hidden = Boolean(message.hidden);
+        const forceSnapshot = Boolean(message.forceSnapshot);
+        if (hidden) {
+          session.clientHidden = true;
+          if (session.backpressureTimer) { clearTimeout(session.backpressureTimer); session.backpressureTimer = null; }
+        } else {
+          const needSnapshot = forceSnapshot || session.missedOutputWhileHidden || session.backpressureSkipped;
+          session.clientHidden = false;
+          session.lastHiddenStatusSig = '';
+          clearSessionStreamTimers(session);
+          if (needSnapshot) sendSessionSnapshot(session, ws);
+        }
+      } else if (message.type === 'resync') {
+        const session = sshSessions.get(boundSessionId);
+        if (!session || session.ownerId !== ownerId || session.ws !== ws) return;
+        session.clientHidden = false;
+        session.lastHiddenStatusSig = '';
+        clearSessionStreamTimers(session);
+        sendSessionSnapshot(session, ws);
       } else if (message.type === 'cwd') {
         const session = sshSessions.get(boundSessionId);
         const requestId = typeof message.requestId === 'string' ? message.requestId.slice(0, 128) : '';

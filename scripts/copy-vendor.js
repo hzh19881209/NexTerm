@@ -5,8 +5,7 @@ const root = path.resolve(__dirname, '..');
 const vendor = path.join(root, 'public', 'vendor');
 fs.mkdirSync(vendor, { recursive: true });
 
-// xterm.js 由 build-xterm-vendor.js 从源码打补丁后生成（备用缓冲区 scrollback +
-// 滚轮本地接管，使 Codex 等 TUI 运行中可上翻），不再直接拷贝 node_modules 原文件。
+// xterm.js 由 build-xterm-vendor.js 复制官方标准产物并由 check-xterm-patch.js 做防回归校验。
 const assets = [
   ['@xterm/xterm/css/xterm.css', 'xterm.css'],
   ['@xterm/addon-fit/lib/addon-fit.js', 'addon-fit.js'],
@@ -28,8 +27,7 @@ try {
   console.error('[copy-vendor] rfb-bootstrap.js 补丁/语法校验失败，中止构建');
   process.exit(1);
 }
-// xterm 前端启动文件：从源码打补丁后重新打包（Codex 备用缓冲区可上翻）。
-// 需要网络（registry.npmjs.org）；失败会中止构建，避免发布出无法上翻的终端。
+// xterm 前端文件：复制官方标准 @xterm/xterm 产物并执行防回归校验。
 try {
   require('child_process').execFileSync(process.execPath, [path.join(root, 'scripts', 'build-xterm-vendor.js')], { stdio: 'inherit' });
 } catch (error) {

@@ -181,7 +181,7 @@
     const style = serverColor ? ` style="--connection-color:${serverColor}"` : '';
     return `<svg class="connection-icon ${connected ? 'connected' : 'disconnected'}${attention ? ' attention' : ''}${auto ? ' auto' : ''}${serverColor ? ' has-server-color' : ''}"${style} viewBox="0 0 24 24" role="img" aria-label="${auto ? '自动审批已开启（点击关闭）' : '点击开启自动审批'}"><path class="connection-bolt" d="M13.7 2.5 5.4 13.3h6.2l-1.3 8.2 8.3-11h-6.2l1.3-8Z"/>${connected ? '' : '<path class="connection-slash" d="M4.5 4.5 19.5 19.5"/>'}</svg>`;
   };
-  const CLIENT_BUILD_TAG = 'nexterm-evolution-58-sftp-agy-evolution';
+  const CLIENT_BUILD_TAG = 'nexterm-evolution-59-vim-scroll-bg-resync';
   const notify = (message, type = 'info') => {
     const toast = document.createElement('div');
     toast.className = type === 'error' ? 'toast toast-error' : 'toast';
@@ -800,6 +800,12 @@
   function disposeTerminal(tab) {
     if (!tab) return;
     if (tab.resizeFrame) { cancelAnimationFrame(tab.resizeFrame); tab.resizeFrame = null; }
+    if (tab.outputInspectTimer) { clearTimeout(tab.outputInspectTimer); tab.outputInspectTimer = null; }
+    if (tab.resyncGuardTimer) { clearTimeout(tab.resyncGuardTimer); tab.resyncGuardTimer = null; }
+    tab.pendingOutputChunks = [];
+    tab.pendingOutputBytes = 0;
+    tab.outputWriting = false;
+    tab.awaitingSnapshotResync = false;
     try { tab.resizeObserver?.disconnect?.(); } catch { /* ignore */ }
     tab.resizeObserver = null;
     try { tab.touchScroller?.dispose?.(); } catch { /* ignore */ }
@@ -1167,6 +1173,7 @@
       if (item.id !== tabId && item.webgl) detachTerminalWebgl(item);
       if (item.view) item.view.classList.toggle('hidden', item.id !== tabId);
     });
+    syncAllTabStreamVisibility();
     // xterm measures its canvas from the visible DOM.  Two animation frames
     // avoid sending a transient 0x0/1x1 resize to full-screen programs.
     if (tab?.terminal) requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -1481,7 +1488,7 @@
     }
   }
   function markTabAttention(tab, reason = 'input') {
-    if (!tab || !tab.connected || tab.id === state.activeTab || tab.needsAttention || !state.tabs.has(tab.id)) return;
+    if (!tab || !tab.connected || (tab.id === state.activeTab && !document.hidden) || tab.needsAttention || !state.tabs.has(tab.id)) return;
     tab.needsAttention = true;
     if (document.hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
       const message = reason === 'complete' ? '任务已完成' : '正在等待确认';
@@ -1666,6 +1673,7 @@
     return text.split('\n').slice(-limit).join('\n');
   }
   function latestCodexStatus(tab) {
+    if (tab?.streamHidden && tab.remoteCodexStatus) return tab.remoteCodexStatus;
     const text = terminalTailText(tab);
     if (window.NexTermApprovalPrompt && typeof window.NexTermApprovalPrompt.analyzeApprovalScreen === 'function') {
       const analyzed = window.NexTermApprovalPrompt.analyzeApprovalScreen(text);
@@ -1703,9 +1711,8 @@
       completionKey: matches.complete.text.replace(/\s+/g, ' ').trim()
     };
   }
-  function trackTabOutput(tab, replay = false) {
-    if (!tab?.terminal) return;
-    const status = latestCodexStatus(tab);
+  function applyCodexStatus(tab, status) {
+    if (!tab || !status) return;
     const { inputRequired, codexActive, codexCompleted } = status;
     const newCompletion = codexCompleted && status.completionKey && status.completionKey !== tab.lastCompletionKey;
     // Resolve redraw residue by using the newest matching status line.  A
@@ -1723,7 +1730,7 @@
       return;
     }
     const codexReturnedIdle = tab.taskWasWorking && status.codexIdle;
-    if (tab.id === state.activeTab) {
+    if (tab.id === state.activeTab && !document.hidden) {
       if (newCompletion) tab.lastCompletionKey = status.completionKey;
       if (inputRequired || newCompletion || codexReturnedIdle) {
         tab.taskWasWorking = false;
@@ -1744,7 +1751,7 @@
     if (tab.attentionTimer) clearTimeout(tab.attentionTimer);
     tab.attentionTimer = setTimeout(() => {
       tab.attentionTimer = null;
-      if (tab.id === state.activeTab || !tab.connected) return;
+      if ((tab.id === state.activeTab && !document.hidden) || !tab.connected) return;
       const latestStatus = latestCodexStatus(tab);
       if (latestStatus.codexActive && !latestStatus.inputRequired) { if (!tab.taskWasWorking) tab.lastCompletionKey = ''; tab.taskWasWorking = true; clearTabAttention(tab); refreshRunningIndicators(); return; }
       const latestInputRequired = latestStatus.inputRequired;
@@ -1753,6 +1760,22 @@
       if (latestInputRequired || latestCompleted || latestReturnedIdle) { if (latestCompleted) tab.lastCompletionKey = latestStatus.completionKey; tab.taskWasWorking = false; markTabAttention(tab, latestInputRequired ? 'input' : 'complete'); }
       refreshRunningIndicators();
     }, 500);
+  }
+  function trackTabOutput(tab, replay = false) {
+    if (!tab?.terminal) return;
+    applyCodexStatus(tab, latestCodexStatus(tab));
+  }
+  function applyRemoteTabStatus(tab, rawStatus) {
+    if (!tab || !rawStatus || typeof rawStatus !== 'object') return;
+    const status = {
+      inputRequired: Boolean(rawStatus.inputRequired),
+      codexActive: Boolean(rawStatus.codexActive),
+      codexCompleted: Boolean(rawStatus.codexCompleted),
+      codexIdle: Boolean(rawStatus.codexIdle),
+      completionKey: String(rawStatus.completionKey || '')
+    };
+    tab.remoteCodexStatus = status;
+    applyCodexStatus(tab, status);
   }
   function resolveCwdRequests(tab, fallback = '') {
     tab.cwdRequests?.forEach((pending) => { clearTimeout(pending.timer); pending.resolve(fallback); });
@@ -1889,10 +1912,162 @@ async function clearTabApprovalHistory(tab) {
   }
 }
 function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; tab.manualClose = true; if (tab.kind === 'vnc') disposeVnc(tab); else { void clearTabApprovalHistory(tab); disposeTerminal(tab); } tab.upload?.currentXhr?.abort(); if (tab.reconnectTimer) clearTimeout(tab.reconnectTimer); if (tab.attentionTimer) clearTimeout(tab.attentionTimer); if (tab.approvalStatusTimer) clearTimeout(tab.approvalStatusTimer); resolveCwdRequests(tab); tab.reconnectTimer = null; tab.attentionTimer = null; tab.approvalStatusTimer = null; if (tab.ws && tab.ws.readyState <= WebSocket.OPEN) { tab.ws.send(JSON.stringify({ type:'close' })); tab.ws.close(); } tab.view?.remove(); state.tabs.delete(tabId); state.takenOverTabs.delete(tabId); refreshSessionTakeoverDialog(); const next = state.tabs.keys().next().value; state.activeTab = next || null; persistSessions(); renderTabs(); if (next) activateTab(next); else $('#content').innerHTML = '<div class="welcome"><div class="welcome-card"><h2>选择服务器开始</h2><p>你的会话会显示在这里。</p></div></div>'; renderServers(); }
+  const CLIENT_WRITE_BACKLOG_BYTES = 256 * 1024;
+  const CLIENT_WRITE_BACKLOG_CHUNKS = 120;
+  function isTabStreamHidden(tab) {
+    return Boolean(document.hidden || !tab || tab.id !== state.activeTab);
+  }
+  function terminalWriteBacklogStats(tab) {
+    const queuedBytes = Number(tab?.pendingOutputBytes || 0);
+    const queuedChunks = Array.isArray(tab?.pendingOutputChunks) ? tab.pendingOutputChunks.length : 0;
+    let xtermBytes = 0;
+    let xtermChunks = 0;
+    try {
+      const wb = tab?.terminal?._core?._writeBuffer;
+      if (wb) {
+        xtermBytes = Math.max(0, Number(wb._pendingData || 0));
+        if (Array.isArray(wb._writeBuffer)) {
+          xtermChunks = Math.max(0, wb._writeBuffer.length - Number(wb._bufferOffset || 0));
+        }
+      }
+    } catch { /* internal buffer inspection is best-effort */ }
+    return {
+      bytes: queuedBytes + xtermBytes,
+      chunks: queuedChunks + xtermChunks
+    };
+  }
+  function terminalHasWriteBacklog(tab) {
+    const stats = terminalWriteBacklogStats(tab);
+    return stats.bytes >= CLIENT_WRITE_BACKLOG_BYTES || stats.chunks >= CLIENT_WRITE_BACKLOG_CHUNKS;
+  }
+  function clearPendingTerminalWrites(tab) {
+    if (!tab) return;
+    tab.pendingOutputChunks = [];
+    tab.pendingOutputBytes = 0;
+    tab.outputWriting = false;
+    if (tab.outputInspectTimer) { clearTimeout(tab.outputInspectTimer); tab.outputInspectTimer = null; }
+    try {
+      const wb = tab.terminal?._core?._writeBuffer;
+      if (wb && Array.isArray(wb._writeBuffer) && Array.isArray(wb._callbacks)) {
+        wb._writeBuffer.length = 0;
+        wb._callbacks.length = 0;
+        wb._pendingData = 0;
+        wb._bufferOffset = 0;
+      }
+    } catch { /* internal write buffer clear is best-effort */ }
+  }
+  function armResyncGuard(tab) {
+    if (!tab) return;
+    if (tab.resyncGuardTimer) clearTimeout(tab.resyncGuardTimer);
+    tab.resyncGuardTimer = setTimeout(() => {
+      tab.resyncGuardTimer = null;
+      tab.awaitingSnapshotResync = false;
+    }, 5000);
+  }
+  function requestTabSnapshotResync(tab) {
+    if (!tab || tab.kind !== 'ssh' || !tab.connected || !tab.ws || tab.ws.readyState !== WebSocket.OPEN) return;
+    const nowMs = Date.now();
+    if (tab.awaitingSnapshotResync && nowMs - (tab.lastResyncRequestedAt || 0) < 2000) return;
+    tab.lastResyncRequestedAt = nowMs;
+    tab.awaitingSnapshotResync = true;
+    tab.needsSnapshotResync = false;
+    clearPendingTerminalWrites(tab);
+    armResyncGuard(tab);
+    try { tab.ws.send(JSON.stringify({ type:'resync' })); } catch { /* socket may be closing */ }
+  }
+  function syncTabStreamVisibility(tab, { forceSnapshot = false } = {}) {
+    if (!tab || tab.kind !== 'ssh' || !tab.connected || !tab.ws || tab.ws.readyState !== WebSocket.OPEN) return;
+    const hidden = isTabStreamHidden(tab);
+    const shouldForce = !hidden && (forceSnapshot || tab.needsSnapshotResync || terminalHasWriteBacklog(tab));
+    if (tab.streamHidden === hidden && !shouldForce) return;
+    tab.streamHidden = hidden;
+    if (hidden) {
+      if (tab.pendingOutputChunks?.length) {
+        clearPendingTerminalWrites(tab);
+        tab.needsSnapshotResync = true;
+      }
+      try { tab.ws.send(JSON.stringify({ type:'visibility', hidden:true })); } catch { /* socket may be closing */ }
+    } else {
+      tab.remoteCodexStatus = null;
+      tab.needsSnapshotResync = false;
+      if (shouldForce) {
+        tab.awaitingSnapshotResync = true;
+        tab.lastResyncRequestedAt = Date.now();
+        clearPendingTerminalWrites(tab);
+        armResyncGuard(tab);
+      }
+      try { tab.ws.send(JSON.stringify({ type:'visibility', hidden:false, forceSnapshot:shouldForce })); } catch { /* socket may be closing */ }
+    }
+  }
+  function syncAllTabStreamVisibility(options = {}) {
+    state.tabs.forEach((tab) => {
+      if (tab?.kind === 'ssh') syncTabStreamVisibility(tab, options);
+    });
+  }
+  function scheduleTabOutputInspect(tab, isCurrentSocket) {
+    if (!tab || tab.outputInspectTimer) return;
+    tab.outputInspectTimer = setTimeout(() => {
+      tab.outputInspectTimer = null;
+      if (!isCurrentSocket() || tab.restoring || tab.manualClose) return;
+      trackTabOutput(tab);
+      detectTerminalExit(tab);
+    }, 120);
+  }
+  function flushPendingTerminalOutput(tab, isCurrentSocket) {
+    if (!tab || !tab.terminal || tab.outputWriting || tab.restoring || tab.awaitingSnapshotResync) return;
+    const chunks = tab.pendingOutputChunks;
+    if (!chunks || !chunks.length) return;
+    let payload;
+    if (chunks.length === 1) {
+      payload = chunks[0];
+    } else {
+      payload = new Uint8Array(tab.pendingOutputBytes);
+      let offset = 0;
+      for (let i = 0; i < chunks.length; i += 1) {
+        payload.set(chunks[i], offset);
+        offset += chunks[i].length;
+      }
+    }
+    tab.pendingOutputChunks = [];
+    tab.pendingOutputBytes = 0;
+    tab.outputWriting = true;
+    const writeGen = tab.writeGeneration = (tab.writeGeneration || 0) + 1;
+    tab.terminal.write(payload, () => {
+      if (tab.writeGeneration !== writeGen) return;
+      tab.outputWriting = false;
+      if (!isCurrentSocket() || tab.restoring || tab.awaitingSnapshotResync || tab.manualClose) return;
+      if (tab.pendingOutputChunks?.length) {
+        if (terminalHasWriteBacklog(tab)) { requestTabSnapshotResync(tab); return; }
+        flushPendingTerminalOutput(tab, isCurrentSocket);
+      }
+      scheduleTabOutputInspect(tab, isCurrentSocket);
+      requestAnimationFrame(() => { refreshTerminalTail(tab); });
+    });
+  }
+  function enqueueTerminalOutput(tab, bytes, isCurrentSocket) {
+    if (!tab || !tab.terminal || !bytes?.length) return;
+    // 后台/非活跃标签期间到达的在途输出不再塞入 xterm，切回前台时一步快照同步。
+    if (tab.streamHidden || isTabStreamHidden(tab)) {
+      tab.needsSnapshotResync = true;
+      return;
+    }
+    if (tab.awaitingSnapshotResync) return;
+    if (!tab.pendingOutputChunks) { tab.pendingOutputChunks = []; tab.pendingOutputBytes = 0; }
+    tab.pendingOutputChunks.push(bytes);
+    tab.pendingOutputBytes += bytes.length;
+    if (terminalHasWriteBacklog(tab)) {
+      requestTabSnapshotResync(tab);
+      return;
+    }
+    flushPendingTerminalOutput(tab, isCurrentSocket);
+  }
   function restoreTerminalSnapshot(tab, message, isCurrentSocket) {
     const terminal = tab.terminal; if (!terminal) return;
     const generation = tab.restoreGeneration = (tab.restoreGeneration || 0) + 1;
     tab.restoring = true; tab.lastSeq = Number(message.seq || 0);
+    tab.awaitingSnapshotResync = false; tab.needsSnapshotResync = false;
+    if (tab.resyncGuardTimer) { clearTimeout(tab.resyncGuardTimer); tab.resyncGuardTimer = null; }
+    if (typeof clearPendingTerminalWrites === 'function') clearPendingTerminalWrites(tab);
     if (terminal.element) terminal.element.style.visibility = 'hidden';
     // Parse the reset and the complete frame in one ordered write. A direct
     // reset() could race with writes still queued from the previous connection.
@@ -1906,6 +2081,7 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
       terminal.refresh(0, terminal.rows - 1);
       if (terminal.element) terminal.element.style.visibility = '';
       scrollTerminalToBottom(tab, true); trackTabOutput(tab, true);
+      if (typeof flushPendingTerminalOutput === 'function') flushPendingTerminalOutput(tab, isCurrentSocket);
     });
   }
   function connectTab(tab) {
@@ -1921,10 +2097,10 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
     const isCurrentSocket = () => tab.ws === ws && tab.wsGeneration === generation;
     ws.onopen = () => { if (!isCurrentSocket()) return ws.close(); tab.reconnectAttempt = 0; if (tab.id === state.activeTab) fitTerminal(tab); const dimensions = tab.terminal ? { cols: tab.terminal.cols, rows: tab.terminal.rows } : {}; ws.send(JSON.stringify({ type:'connect', serverId:tab.serverId, sessionId:tab.id, lastSeq:tab.lastSeq, initialCwd:tab.initialCwd || '', tabName:tab.name || '', tabId:tab.id, ...dimensions })); };
     // xterm follows the live tail on its own while the reader is not scrolling, so forcing the viewport to the bottom on every output frame would cancel an in-flight upward scroll and hide the newest frame (a finished Codex session, a fresh prompt) until the reader hits F5.  Re-assert it next frame, guarded by the user-scroll flag.
-    const onWsMessage = (event) => { if (!isCurrentSocket()) return; let message; try { message = JSON.parse(event.data); } catch { return; } if (message.type === 'connected') { if (!message.resumed && tab.lastSeq) tab.lastSeq = 0; tab.reconnectBlocked = false; state.takenOverTabs.delete(tab.id); refreshSessionTakeoverDialog(); tab.connected = true; if (!message.resumed) { if (tab.attentionTimer) clearTimeout(tab.attentionTimer); tab.attentionTimer = null; tab.taskWasWorking = false; tab.lastCompletionKey = ''; } tab.reconnectAttempt = 0; renderTabs(); refreshTabCwd(tab); if (tab.approvalEnabled) requestAnimationFrame(() => enableTabApproval(tab, { silent:true })); } else if (message.type === 'snapshot') { restoreTerminalSnapshot(tab, message, isCurrentSocket); } else if (message.type === 'output') { if (message.seq && message.seq <= tab.lastSeq) return; tab.lastSeq = Math.max(tab.lastSeq, Number(message.seq || 0)); const bytes = Uint8Array.from(atob(message.data), (char) => char.charCodeAt(0)); tab.terminal?.write(bytes, () => { if (!isCurrentSocket() || tab.restoring) return; trackTabOutput(tab); detectTerminalExit(tab); requestAnimationFrame(() => { refreshTerminalTail(tab); }); }); } else if (message.type === 'cwd') { const pending = tab.cwdRequests?.get(message.requestId); if (!pending) return; clearTimeout(pending.timer); tab.cwdRequests.delete(message.requestId); const directory = String(message.path || ''); if (directory.startsWith('/')) { tab.currentDirectory = directory; persistSessions(); updateTabNames(); } pending.resolve(directory || tab.currentDirectory || tab.initialCwd || ''); } else if (message.type === 'approval') { handleApprovalMessage(tab, message); } else if (message.type === 'error') { tab.connected = false; tab.terminal?.write(`\r\n\x1b[31m${message.message}\x1b[0m\r\n`); notify(message.message, 'error'); renderTabs(); } else if (message.type === 'closed') { tab.connected = false; if (message.reason === 'remote-closed') { closeTab(tab.id); return; } renderTabs(); } };
+    const onWsMessage = (event) => { if (!isCurrentSocket()) return; let message; try { message = JSON.parse(event.data); } catch { return; } if (message.type === 'connected') { if (!message.resumed && tab.lastSeq) tab.lastSeq = 0; tab.reconnectBlocked = false; tab.streamHidden = false; tab.awaitingSnapshotResync = false; tab.needsSnapshotResync = false; tab.remoteCodexStatus = null; clearPendingTerminalWrites(tab); state.takenOverTabs.delete(tab.id); refreshSessionTakeoverDialog(); tab.connected = true; if (!message.resumed) { if (tab.attentionTimer) clearTimeout(tab.attentionTimer); tab.attentionTimer = null; tab.taskWasWorking = false; tab.lastCompletionKey = ''; } tab.reconnectAttempt = 0; renderTabs(); refreshTabCwd(tab); syncTabStreamVisibility(tab); if (tab.approvalEnabled) requestAnimationFrame(() => enableTabApproval(tab, { silent:true })); } else if (message.type === 'snapshot') { restoreTerminalSnapshot(tab, message, isCurrentSocket); } else if (message.type === 'output') { if (message.seq && message.seq <= tab.lastSeq) return; tab.lastSeq = Math.max(tab.lastSeq, Number(message.seq || 0)); const bytes = Uint8Array.from(atob(message.data), (char) => char.charCodeAt(0)); enqueueTerminalOutput(tab, bytes, isCurrentSocket); } else if (message.type === 'status') { applyRemoteTabStatus(tab, message.status); } else if (message.type === 'cwd') { const pending = tab.cwdRequests?.get(message.requestId); if (!pending) return; clearTimeout(pending.timer); tab.cwdRequests.delete(message.requestId); const directory = String(message.path || ''); if (directory.startsWith('/')) { tab.currentDirectory = directory; persistSessions(); updateTabNames(); } pending.resolve(directory || tab.currentDirectory || tab.initialCwd || ''); } else if (message.type === 'approval') { handleApprovalMessage(tab, message); } else if (message.type === 'error') { tab.connected = false; tab.terminal?.write(`\r\n\x1b[31m${message.message}\x1b[0m\r\n`); notify(message.message, 'error'); renderTabs(); } else if (message.type === 'closed') { tab.connected = false; if (message.reason === 'remote-closed') { closeTab(tab.id); return; } renderTabs(); } };
     ws._nextermOnMessage = onWsMessage;
     ws.addEventListener('message', onWsMessage);
-    ws.onclose = (event) => { ws.removeEventListener('message', onWsMessage); if (!isCurrentSocket()) return; tab.ws = null; tab.connected = false; tab.restoring = false; if (tab.terminal?.element) tab.terminal.element.style.visibility = ''; resolveCwdRequests(tab, tab.currentDirectory || tab.initialCwd || ''); renderTabs(); if (event.code === 4401) { clearClientSession(); return; } if (event.code === 4000) { tab.reconnectBlocked = true; showSessionTakeoverDialog(tab); return; } if (!tab.manualClose) scheduleReconnect(tab, event.code === 4402); };
+    ws.onclose = (event) => { ws.removeEventListener('message', onWsMessage); if (!isCurrentSocket()) return; tab.ws = null; tab.connected = false; tab.restoring = false; tab.streamHidden = false; tab.awaitingSnapshotResync = false; clearPendingTerminalWrites(tab); if (tab.resyncGuardTimer) { clearTimeout(tab.resyncGuardTimer); tab.resyncGuardTimer = null; } if (tab.terminal?.element) tab.terminal.element.style.visibility = ''; resolveCwdRequests(tab, tab.currentDirectory || tab.initialCwd || ''); renderTabs(); if (event.code === 4401) { clearClientSession(); return; } if (event.code === 4000) { tab.reconnectBlocked = true; showSessionTakeoverDialog(tab); return; } if (!tab.manualClose) scheduleReconnect(tab, event.code === 4402); };
     ws.onerror = () => { if (isCurrentSocket() && !tab.manualClose && tab.connected) notify('连接暂时中断，远端会话将保留并自动重连', 'error'); };
   }
   // 惰性桥接通道：让 RFB 构造函数拿到一个"看似合法"的通道对象（属性代理到内部引用），
@@ -2483,93 +2659,19 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
         return pixels;
       };
       // Only the normal buffer has reader-owned history.  The alternate buffer
-      // belongs to the full-screen TUI: Codex enables mouse reporting and uses
-      // wheel events itself, so intercepting them here makes upward scrolling a
-      // no-op while also fighting xterm's own mouse-reporting path.
+      // belongs to the full-screen TUI: mouse-reporting TUIs (Codex, vim with
+      // mouse=a) receive wheel mouse events from xterm, while non-mouse alt
+      // apps (default vim, less, man) receive arrow keys via xterm's standard
+      // Alternate Scroll Mode (!buffer.hasScrollback).
       const useLocalHistoryScroll = () => tab.terminal?.buffer?.active?.type === 'normal'
         && terminalUsesMouseReporting(tab) && terminalScrollbackAvailable(tab);
-      // 方案 B（退出后离线重建）：Codex 用 clear+绝对定位原地重绘备用缓冲区，
-      // 从不让行滚出屏幕，因此 alt-scrollback 对 Codex 本体不积累历史、运行中
-      // 无法上翻。这里把整段备用缓冲区会话的原始字节流抓下来，退出 TUI 的瞬间
-      // 重放进一个离屏终端离线重建（原地重绘自然折叠成干净对话），再把结果写入
-      // shell 真实主缓冲区成为 scrollback，既有滚轮本地接管即可上翻整段 Codex 会话。
-      // 与方案 A 的 xterm 核心 alt-scrollback 互不干扰：A 负责"会向上滚动的 TUI"，
-      // B 负责"Codex 这类原地重绘 TUI 的退出后回看"。
-      const codexReplay = { bytes:'', active:false, mirror:null, mirrorHost:null, mainBaseYAtStart:0 };
-      const codexReplayAppend = (text) => {
-        if (!codexReplay.active || !text) return;
-        codexReplay.bytes += text;
-        if (codexReplay.bytes.length > 1572864) codexReplay.bytes = codexReplay.bytes.slice(-786432);
-      };
-      const codexReplayStart = () => {
-        if (codexReplay.active) return;
-        codexReplay.active = true;
-        codexReplay.bytes = '';
-        // 记录进入 TUI 时主缓冲区的 baseY，用于退出时判断方案 A 是否已累积历史。
-        codexReplay.mainBaseYAtStart = Number(tab.terminal?.buffer?.active?.baseY || 0);
-        codexReplayClearMirror();
-      };
-      const codexReplayClearMirror = () => {
-        if (codexReplay.mirror) { try { codexReplay.mirror.dispose(); } catch { /* mirror gone */ } codexReplay.mirror = null; }
-        if (codexReplay.mirrorHost) { try { codexReplay.mirrorHost.remove(); } catch { /* host gone */ } codexReplay.mirrorHost = null; }
-      };
-      const codexReplayEnd = () => {
-        if (!codexReplay.active) return;
-        codexReplay.active = false;
-        const bytes = codexReplay.bytes;
-        codexReplay.bytes = '';
-        codexReplayClearMirror();
-        // 退出时重建已由 xterm 核心补丁 3（_nextermFlushAltText，onBufferActivate
-        // 边界刷入主缓冲区 scrollback）负责，这里不再重复写入，避免会话记录重复。
-        return;
-        // 方案 A（xterm 核心 alt 历史累积）若已在运行中把 Codex 输出累积进主缓冲区
-        // scrollback（退出时主缓冲区 baseY 明显大于进入时），则跳过本离线重建，避免重复。
-        const mainBaseYNow = Number(tab.terminal?.buffer?.active?.baseY || 0);
-        if (mainBaseYNow > codexReplay.mainBaseYAtStart + 4) { codexReplayClearMirror(); return; }
-        const cols = Math.max(8, Number(tab.terminal?.cols || 80));
-        const mirror = new window.Terminal({ disableStdin:true, cursorBlink:false, convertEol:false, allowProposedApi:true, cols, rows:24, scrollback:20000, fontSize:13, theme:{ background:'#0b1119', foreground:'#d8e4f0' } });
-        const host = document.createElement('div');
-        host.style.cssText = 'position:absolute;left:-100000px;top:0;width:' + cols * 8 + 'px;height:408px;pointer-events:none;';
-        document.body.appendChild(host);
-        codexReplay.mirror = mirror;
-        codexReplay.mirrorHost = host;
-        try { mirror.open(host); } catch { codexReplayClearMirror(); return; }
-        mirror.attachCustomWheelEventHandler(() => false);
-        const finish = () => {
-          try {
-            const buffer = mirror.buffer?.active;
-            const lines = [];
-            if (buffer) {
-              const to = Number(buffer.length || 0);
-              for (let index = 0; index < to; index += 1) {
-                const line = buffer.getLine(index);
-                lines.push(line ? line.translateToString(true) : '');
-              }
-            }
-            const text = lines.join('\r\n');
-            if (text) {
-              tab.terminal.write(text + '\r\n');
-              requestAnimationFrame(() => { if (!terminalUserScrolling(tab)) tab.terminal?.scrollToBottom?.(); });
-            }
-          } catch { /* reconstruction failed */ }
-          codexReplayClearMirror();
-          if (tab.id === state.activeTab) fitTerminal(tab);
-        };
-        mirror.write(bytes, () => { setTimeout(finish, 60); });
-      };
-      // 包裹 terminal.write 捕获字节流（xterm onWriteParsed 不暴露写入字符串）。
-      const codexRawWrite = tab.terminal.write.bind(tab.terminal);
-      tab.terminal.write = (data, callback) => {
-        let text = '';
-        try { text = typeof data === 'string' ? data : (data ? new TextDecoder().decode(data) : ''); } catch { text = ''; }
-        if (text && !tab.restoring) {
-          const type = tab.terminal?.buffer?.active?.type;
-          if (type === 'alternate') { codexReplayStart(); codexReplayAppend(text); }
-          else if (codexReplay.active) codexReplayEnd();
-        }
-        if (typeof callback === 'function') return codexRawWrite(data, callback);
-        return codexRawWrite(data);
-      };
+      // 切换主/备用缓冲区（例如进入或退出 vim/less/Codex）时强制整屏刷新，
+      // 避免 WebGL 或 DOM 渲染层在退回主屏幕后残留旧帧像素。
+      tab.terminal.buffer?.onBufferChange?.(() => {
+        if (!tab.terminal || tab.restoring) return;
+        tab.terminal.refresh(0, Math.max(0, tab.terminal.rows - 1));
+        updateScrollBottomButton();
+      });
 
       const scheduleMomentum = () => {
         if (scrollState.momentumFrame) return;
@@ -2646,7 +2748,7 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
           getScrollMode: () => {
             const activeBuffer = tab.terminal?.buffer?.active;
             if (!activeBuffer) return 'none';
-            if (activeBuffer.type === 'alternate') return Number(activeBuffer.baseY || 0) > 0 ? 'local' : 'wheel';
+            if (activeBuffer.type === 'alternate') return 'wheel';
             return Number(activeBuffer.baseY || 0) > 0 ? 'local' : 'none';
           },
           onScrollLocal: (lines, delta) => {
@@ -3595,6 +3697,7 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
       if (!tab.ws || tab.ws.readyState > WebSocket.OPEN) connectTab(tab);
       else if (tab.id === state.activeTab) { fitTerminal(tab); sendResize(tab); }
     });
+    syncAllTabStreamVisibility();
     if (!isOffline()) { refreshSystemStatus(); refreshServerStatuses(); }
   }
   // Animated favicon: while any Codex session is working the tab icon spins
@@ -3647,20 +3750,23 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
   setInterval(() => { if (!faviconBusy || document.hidden) return; faviconPhase = (faviconPhase + 1) % 12; const counts = currentRunningCounts(); if (!counts.working) { renderRunningFavicon(0, counts.waiting); return; } paintRunningFavicon(counts.working, 0, faviconPhase); }, 300);
   paintRunningFavicon(0, 0, 0);
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) {
-      updateAttentionTitle();
-      resumeSessions();
-      const active = state.activeTab ? state.tabs.get(state.activeTab) : null;
-      if (active?.kind === 'ssh' && active.terminal && !active.webgl && !active.webglDisabled) {
-        requestAnimationFrame(() => {
-          if (state.activeTab !== active.id || document.hidden || active.view?.classList?.contains('hidden')) return;
-          if (syncActiveTerminalRenderer(active)) {
-            fitTerminal(active);
-            sendResize(active);
-            active.terminal.refresh(0, Math.max(0, active.terminal.rows - 1));
-          }
-        });
-      }
+    if (document.hidden) {
+      syncAllTabStreamVisibility();
+      return;
+    }
+    const active = state.activeTab ? state.tabs.get(state.activeTab) : null;
+    if (active?.needsAttention) clearTabAttention(active);
+    updateAttentionTitle();
+    resumeSessions();
+    if (active?.kind === 'ssh' && active.terminal && !active.webgl && !active.webglDisabled) {
+      requestAnimationFrame(() => {
+        if (state.activeTab !== active.id || document.hidden || active.view?.classList?.contains('hidden')) return;
+        if (syncActiveTerminalRenderer(active)) {
+          fitTerminal(active);
+          sendResize(active);
+          active.terminal.refresh(0, Math.max(0, active.terminal.rows - 1));
+        }
+      });
     }
   });
   window.addEventListener('focus', resumeSessions);
