@@ -116,7 +116,7 @@ button { border: 0; cursor: pointer; color: inherit; }
 .server-color-dot { width:8px; height:8px; flex:0 0 auto; border-radius:50%; background:var(--picker-server-color); box-shadow:0 0 7px var(--picker-server-color); }
 .content { min-width:0; min-height:0; position:relative; overflow:hidden; } .welcome { height:100%; display:grid; place-items:center; text-align:center; color:var(--muted); padding:30px; }
 .welcome-card { max-width:500px; } .welcome h2 { color:var(--text); font-size:28px; letter-spacing:-.04em; margin:0 0 10px; } .welcome p { line-height:1.6; }
-.session { position:absolute; inset:0; display:grid; grid-template-rows:1fr 48px; min-width:0; min-height:0; isolation:isolate; } .session.hidden { display:grid !important; visibility:hidden; pointer-events:none; } .terminal-wrap { position:relative; min-width:0; min-height:0; overflow:hidden; padding:14px 16px 14px 14px; } .terminal { width:100%; height:100%; min-width:0; min-height:0; overflow:hidden; } .terminal .xterm { width:100%; height:100%; min-width:0; min-height:0; overflow:hidden; } .terminal .xterm-viewport { max-width:100%; overflow-x:hidden; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior-y:contain; touch-action: pan-y; } .terminal .xterm-screen { max-width:100%; }
+.session { position:absolute; inset:0; display:grid; grid-template-rows:1fr 48px; min-width:0; min-height:0; isolation:isolate; } .session.hidden { display:grid !important; visibility:hidden; pointer-events:none; } .terminal-wrap { position:relative; z-index:0; isolation:isolate; min-width:0; min-height:0; overflow:hidden; padding:14px 16px 14px 14px; } .terminal { width:100%; height:100%; min-width:0; min-height:0; overflow:hidden; } .terminal .xterm { width:100%; height:100%; min-width:0; min-height:0; overflow:hidden; } .terminal .xterm-viewport { max-width:100%; overflow-x:hidden; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior-y:contain; touch-action: pan-y; } .terminal .xterm-screen { max-width:100%; }
 .terminal-scroll-bottom { position:absolute; right:14px; bottom:12px; z-index:12; display:inline-flex; align-items:center; gap:5px; padding:7px 12px; border:1px solid rgb(102 227 180 / .45); border-radius:999px; background:rgb(15 24 36 / .92); color:var(--accent); font-size:12px; font-weight:600; box-shadow:0 8px 24px rgb(0 0 0 / .45); transition:opacity .16s ease, transform .16s ease; }
 .terminal-scroll-bottom:active { transform:scale(.95); }
 /* Keep CJK punctuation and mixed text on xterm's cell grid. These must also
@@ -124,7 +124,7 @@ button { border: 0; cursor: pointer; color: inherit; }
 .terminal .xterm { text-spacing-trim:space-all; text-autospace:no-autospace; }
 .session-bar { display:flex; align-items:center; gap:8px; min-width:0; border-top:1px solid var(--line); padding:0 12px; color:var(--muted); font-size:12px; background:#0d1520; } .session-host-info { display:inline-flex; align-items:center; gap:6px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .session-host-info .ui-icon { flex:0 0 auto; } .session-bar .grow { flex:1; min-width:4px; } .session-action { display:inline-flex; align-items:center; gap:6px; flex:0 0 auto; white-space:nowrap; } .ui-icon { width:17px; height:17px; fill:none; stroke:var(--accent); stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
 .keybar { display:none; align-items:center; gap:6px; overflow-x:auto; overflow-y:hidden; -webkit-overflow-scrolling:touch; overscroll-behavior-x:contain; touch-action:pan-x; scrollbar-width:none; padding:6px 8px; background:#101b28; border-top:1px solid var(--line); } .keybar::-webkit-scrollbar { display:none; } .keybar button { flex:0 0 auto; min-width:36px; min-height:34px; background:#1a2a3c; border:1px solid rgb(54 73 96 / .6); color:var(--text); padding:5px 10px; border-radius:8px; font-size:12px; font-weight:600; line-height:1; user-select:none; -webkit-user-select:none; transition:background-color .1s ease, transform .08s ease, border-color .1s ease; } .keybar button:active { background:#263d57; transform:scale(.94); } .keybar button.keybar-active { background:rgb(102 227 180 / .2); border-color:var(--accent); color:var(--accent); } .keybar-sep { width:1px; height:20px; flex:0 0 1px; background:rgb(54 73 96 / .65); margin:0 1px; }
-.sftp-panel { position:absolute; inset:0; background:#0f1824; display:grid; grid-template-rows:auto auto 1fr; } .sftp-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 14px; border-bottom:1px solid var(--line); } .path-input { flex:1; min-width:160px; background:#0b131d; border:1px solid var(--line); color:var(--text); padding:8px 10px; border-radius:8px; font-size:13px; }
+.sftp-panel { position:absolute; inset:0; z-index:20; isolation:isolate; touch-action:pan-y; background:#0f1824; display:grid; grid-template-rows:auto auto 1fr; } .sftp-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:8px 14px; border-bottom:1px solid var(--line); } .sftp-toolbar-nav, .sftp-toolbar-actions { display:contents; } .sftp-toolbar button, .sftp-toolbar label.ghost-btn { touch-action:manipulation; user-select:none; -webkit-user-select:none; } .path-input { flex:1; min-width:160px; background:#0b131d; border:1px solid var(--line); color:var(--text); padding:8px 10px; border-radius:8px; font-size:13px; }
 .upload-status { padding:9px 14px 10px; border-bottom:1px solid var(--line); background:rgb(23 35 50 / .72); } .upload-meta { display:flex; align-items:center; gap:9px; min-width:0; font-size:12px; color:var(--text); } .upload-meta > span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .upload-percent { color:var(--accent); font-variant-numeric:tabular-nums; flex:0 0 auto; } .upload-meta .secondary { padding:4px 8px; font-size:11px; margin-left:auto; flex:0 0 auto; } .upload-status progress { display:block; width:100%; height:6px; margin-top:7px; accent-color:var(--accent); } .upload-detail { color:var(--muted); font-size:11px; margin-top:5px; min-height:14px; }
 .totp-setup { display:grid; grid-template-columns:190px 1fr; gap:18px; align-items:start; margin:12px 0 4px; } .totp-qr { background:#fff; border-radius:12px; padding:10px; text-align:center; color:#1b2734; } .totp-qr img { display:block; width:100%; aspect-ratio:1; image-rendering:auto; } .totp-qr small { display:block; margin-top:7px; font-size:11px; } .totp-setup-details { min-width:0; } .setup-hint { color:var(--muted); font-size:12px; line-height:1.55; margin:2px 0 10px; } .setup-actions { display:flex; flex-wrap:wrap; gap:7px; margin-bottom:8px; } .setup-actions .secondary { padding:7px 10px; font-size:12px; }
 .security-actions { display:flex; flex-wrap:wrap; gap:8px; justify-content:space-between; margin-top:10px; }
@@ -177,7 +177,8 @@ button { border: 0; cursor: pointer; color: inherit; }
 /* Evolution: user suggestions/bug reports and the AI IDE's fixed/rejected marks. */
 .evolution-modal { width:min(860px,100%); } .evolution-hint { margin:14px 0 0; color:var(--muted); font-size:13px; line-height:1.6; } .evolution-modal textarea { resize:vertical; min-height:110px; line-height:1.55; } .evolution-form-foot { display:flex; align-items:center; justify-content:space-between; gap:12px; } .evolution-count { color:var(--muted); font-size:12px; } .evolution-submit { width:auto; margin:0; padding:10px 18px; } .evolution-list-head { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:20px 0 6px; } .evolution-list-head h4 { margin:0; font-size:14px; } .evolution-list-head .secondary { padding:7px 12px; font-size:12px; } .evolution-list { display:flex; flex-direction:column; gap:8px; } .evolution-item { display:grid; grid-template-columns:22px 1fr 26px; align-items:start; gap:10px; padding:11px 12px; border:1px solid var(--line); border-radius:11px; background:var(--panel-2); } .evolution-mark { display:grid; place-items:center; width:22px; height:22px; margin-top:1px; border-radius:50%; font-size:13px; font-weight:800; line-height:1; } .evolution-mark.fixed { color:#062b1c; background:var(--accent); } .evolution-mark.rejected { color:#2b0a10; background:var(--danger); } .evolution-mark.pending { color:var(--muted); border:1px solid var(--line); background:#0d1621; } .evolution-item.fixed { border-color:rgb(102 227 180 / .4); } .evolution-item.rejected { border-color:rgb(255 126 136 / .35); } .evolution-item.rejected .evolution-item-text { color:var(--muted); text-decoration:line-through; } .evolution-item-main { min-width:0; } .evolution-item-text { margin:0; font-size:13px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; } .evolution-item-meta { display:flex; flex-wrap:wrap; gap:8px; margin-top:7px; color:var(--muted); font-size:11px; } .evolution-kind { padding:2px 7px; border-radius:6px; background:#0d1621; border:1px solid var(--line); } .evolution-kind.bug { color:var(--danger); } .evolution-note { color:var(--accent-2); } .evolution-delete { width:26px; height:26px; color:#718197; } .evolution-delete:hover { color:var(--danger); }
 .grid-2 { display:grid; grid-template-columns:1fr 1fr; gap:0 14px; } .auth-toggle { display:flex; gap:8px; margin:12px 0; } .auth-toggle button { flex:1; padding:9px; border-radius:8px; border:1px solid var(--line); background:transparent; color:var(--muted); } .auth-toggle button.active { background:rgb(102 227 180 / .12); color:var(--accent); border-color:rgb(102 227 180 / .35); }
-.sftp-panel label.ghost-btn { display:inline-flex; align-items:center; }
+.sftp-panel label.ghost-btn, .sftp-panel .sftp-upload-btn { position:relative; overflow:hidden; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
+.sftp-file-input { position:absolute; inset:0; width:100%; height:100%; margin:0; padding:0; opacity:0; cursor:pointer; font-size:0; }
 
 /* AI approval assistant */
 .connection-icon.auto { filter:drop-shadow(0 0 6px rgb(83 183 255 / .9)); }
@@ -257,8 +258,13 @@ button { border: 0; cursor: pointer; color: inherit; }
 .evolution-item.verified { border-color:rgb(102 227 180 / .55); }
 .evolution-item.fixed { border-color:rgb(255 205 128 / .45); }
 .evolution-mark.fixed { background:#ffcd80; color:#2b1c06; }
-.evolution-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:9px; }
+.evolution-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:9px; }
 .evolution-actions button { width:auto; margin:0; padding:7px 13px; font-size:12px; }
+.evolution-status-control { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); margin-left:auto; }
+.evolution-status-select { background:#0d1621; border:1px solid var(--line); color:var(--text); border-radius:8px; padding:5px 9px; font-size:12px; min-height:30px; cursor:pointer; }
+.evolution-status-select:focus { outline:none; border-color:var(--accent-2); }
+.evolution-delete { width:28px; height:28px; padding:0; display:grid; place-items:center; border-radius:7px; font-size:17px; line-height:1; color:#718197; }
+.evolution-delete:hover { color:var(--danger); background:rgb(255 126 136 / .12); }
 /* Evolution list: collapsible summary rows with paging */
 .evolution-list-tools { display:flex; align-items:center; gap:10px; }
 .evolution-pager { display:inline-flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; }
@@ -273,7 +279,7 @@ button { border: 0; cursor: pointer; color: inherit; }
 .approval-history .approval-tab-scope { margin:0 0 10px; padding:8px 10px; border:1px dashed var(--line); border-radius:9px; color:var(--muted); font-size:12px; }
 /* --- Windows remote desktop (VNC) --- */
 .session-vnc { grid-template-rows:1fr 48px; }
-.vnc-wrap { position:relative; min-width:0; min-height:0; overflow:hidden; padding:14px 16px; background:#05080d; }
+.vnc-wrap { position:relative; z-index:0; isolation:isolate; min-width:0; min-height:0; overflow:hidden; padding:14px 16px; background:#05080d; }
 .vnc-stage { position:absolute; inset:14px 16px 14px 16px; display:flex; align-items:center; justify-content:center; }
 /* Windows SFTP bridge settings block in the server form */
 .sftp-bridge { margin:14px 0 4px; padding:14px; border:1px dashed var(--line); border-radius:12px; background:rgba(255,255,255,0.02); display:grid; gap:10px; }
@@ -483,22 +489,35 @@ button { border: 0; cursor: pointer; color: inherit; }
   /* SFTP panel mobile 2-row toolbar & touch-safe file actions */
   .sftp-toolbar {
     display: flex;
-    flex-wrap: wrap;
+    flex-direction: column;
+    align-items: stretch;
     gap: 6px;
     padding: 8px max(10px, env(safe-area-inset-right)) 8px max(10px, env(safe-area-inset-left));
   }
-  .sftp-toolbar [data-up] { order: 1; min-width: 38px; min-height: 36px; padding: 6px 10px; background: var(--panel-2); }
-  .sftp-toolbar .path-input { order: 2; flex: 1 1 120px; min-width: 0; min-height: 36px; padding: 6px 10px; font-size: 16px; }
-  .sftp-toolbar [data-sftp-close] { order: 3; min-height: 36px; padding: 6px 10px; background: var(--panel-2); color: var(--text); }
+  .sftp-toolbar-nav {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+  }
+  .sftp-toolbar-actions {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    width: 100%;
+  }
+  .sftp-toolbar [data-up] { flex: 0 0 auto; min-width: 38px; min-height: 38px; padding: 6px 10px; background: var(--panel-2); color: var(--text); }
+  .sftp-toolbar .path-input { flex: 1 1 auto; min-width: 0; min-height: 38px; padding: 6px 10px; font-size: 16px; }
+  .sftp-toolbar [data-sftp-close] { flex: 0 0 auto; min-height: 38px; padding: 6px 12px; background: var(--panel-2); border: 1px solid rgb(54 73 96 / .75); color: var(--text); }
   .sftp-toolbar [data-refresh],
   .sftp-toolbar [data-mkdir],
-  .sftp-toolbar label.ghost-btn {
-    order: 4;
-    flex: 1 1 auto;
-    justify-content: center;
-    min-height: 34px;
-    padding: 6px 9px;
+  .sftp-toolbar label.ghost-btn,
+  .sftp-toolbar .sftp-upload-btn {
+    min-height: 38px;
+    padding: 6px 6px;
     font-size: 12px;
+    white-space: nowrap;
+    justify-content: center;
     background: rgb(23 35 50 / .85);
     border: 1px solid rgb(37 53 72 / .75);
     color: var(--text);
@@ -541,6 +560,9 @@ button { border: 0; cursor: pointer; color: inherit; }
   .approval-history-list { max-height: none; overflow: visible; }
   .evolution-list-head { flex-wrap: wrap; gap: 8px; }
   .evolution-list-tools { flex-wrap: wrap; }
+  .evolution-status-control { margin-left: 0; width: 100%; justify-content: space-between; }
+  .evolution-status-select { min-height: 36px; font-size: 14px; }
+  .evolution-delete { width: 32px; height: 32px; font-size: 19px; }
   .tab-context-menu { width: min(220px, calc(100vw - 16px)); }
   .tab-server-picker { width: min(280px, calc(100vw - 16px)); max-height: min(380px, calc(var(--app-height, 100dvh) - 96px)); }
   .tab-context-menu button { min-height: 42px; }
@@ -601,6 +623,7 @@ button { border: 0; cursor: pointer; color: inherit; }
   .tab-add { width: 38px; min-width: 38px; flex: 0 0 38px; }
   .login-card { padding: 20px 16px; }
   .session-bar .ghost-btn[data-sftp] span { display: none; }
+  .sftp-toolbar-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .approval-badge { max-width: 48%; font-size: 10.5px; padding: 3px 6px; }
 }
 

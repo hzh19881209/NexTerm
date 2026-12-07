@@ -352,6 +352,21 @@ async function main() {
   const selfTest = await request(`/api/approval-models/${selfModel.json.model.id}/test`, { method:'POST', cookie, csrf:login.json.csrfToken, body:{} });
   assert(selfTest.status === 200 && selfTest.json?.ok === false && String(selfTest.json?.error || '').includes('自身端口'), `Self-port SSRF was not blocked: ${selfTest.text}`);
 
+  // Evolution manual status update & deletion
+  const evoCreate = await request('/api/evolutions', { method:'POST', cookie:activeCookie, csrf:activeCsrf, body:{ text:'测试手动修改状态与删除' } });
+  assert(evoCreate.status === 201 && evoCreate.json?.items?.length === 1, `Evolution create failed: ${evoCreate.text}`);
+  const evoId = evoCreate.json.items[0].id;
+  const evoBadStatus = await request(`/api/evolutions/${evoId}/status`, { method:'PATCH', cookie:activeCookie, csrf:activeCsrf, body:{ status:'invalid_state' } });
+  assert(evoBadStatus.status === 400, `Invalid evolution status should be rejected: ${evoBadStatus.text}`);
+  const evoVerified = await request(`/api/evolutions/${evoId}/status`, { method:'PATCH', cookie:activeCookie, csrf:activeCsrf, body:{ status:'verified' } });
+  assert(evoVerified.status === 200 && evoVerified.json?.item?.status === 'verified' && evoVerified.json?.item?.verifiedAt, `Evolution manual status update failed: ${evoVerified.text}`);
+  const evoPending = await request(`/api/evolutions/${evoId}/status`, { method:'PATCH', cookie:activeCookie, csrf:activeCsrf, body:{ status:'pending' } });
+  assert(evoPending.status === 200 && evoPending.json?.item?.status === 'pending' && !evoPending.json?.item?.verifiedAt, `Evolution reset to pending failed: ${evoPending.text}`);
+  const evoDelete = await request(`/api/evolutions/${evoId}`, { method:'DELETE', cookie:activeCookie, csrf:activeCsrf });
+  assert(evoDelete.status === 204, `Evolution delete failed: ${evoDelete.status}`);
+  const evoAfterDelete = await request(`/api/evolutions/${evoId}/status`, { method:'PATCH', cookie:activeCookie, csrf:activeCsrf, body:{ status:'fixed' } });
+  assert(evoAfterDelete.status === 404, `Deleted evolution should return 404: ${evoAfterDelete.status}`);
+
   const unauthorizedSetup = await request('/api/auth/2fa/setup', { method:'POST', cookie:activeCookie, csrf:activeCsrf, body:{} }); assert(unauthorizedSetup.status === 400, 'MFA setup did not require the current password');
   const setup = await request('/api/auth/2fa/setup', { method:'POST', cookie:activeCookie, csrf:activeCsrf, body:{ currentPassword:password } }); assert(setup.status === 200 && setup.json?.secret, `Initial MFA setup failed: ${setup.text}`);
   const enabled = await request('/api/auth/2fa/enable', { method:'POST', cookie:activeCookie, csrf:activeCsrf, body:{ otp:totpCode(setup.json.secret, -1) } }); const firstMfaCookie=sessionCookieFrom(enabled.headers); assert(enabled.status === 200 && firstMfaCookie && enabled.json?.csrfToken, `MFA enable failed: ${enabled.text}`); assert((await request('/api/servers', { cookie:activeCookie })).status === 401, 'Old session survived MFA enable'); activeCookie=firstMfaCookie; activeCsrf=enabled.json.csrfToken;

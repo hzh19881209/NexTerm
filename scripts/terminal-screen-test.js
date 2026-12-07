@@ -1066,3 +1066,105 @@ test('terminalAtBottom semantics and mobile multi-resolution responsive contract
   assert.match(cssText, /\.terminal-scroll-bottom/);
   assert.match(appSourceText, /visualViewport/);
 });
+
+test('Antigravity CLI consecutive file edits preserve diff context and avoid false key_no_effect loops', () => {
+  const editScreenA = [
+    '╭─ Edit /data/NexTerm/public/index.html ───────────────────────╮',
+    '│ 12 - <link rel="stylesheet" href="/styles.css?v=old" />      │',
+    '│ 12 + <link rel="stylesheet" href="/styles.css?v=new" />      │',
+    '╰──────────────────────────────────────────────────────────────╯',
+    'shift+tab to auto-approve file edits',
+    'Accept this file edit?',
+    '> 1. Yes, accept this change',
+    '  2. No, reject this change'
+  ].join('\n');
+
+  const editScreenB = [
+    '╭─ Edit /data/NexTerm/public/styles.css ───────────────────────╮',
+    '│ 480 - .sftp-panel { inset: 0; }                              │',
+    '│ 480 + .sftp-panel { inset: 0; z-index: 20; }                 │',
+    '╰──────────────────────────────────────────────────────────────╯',
+    'shift+tab to auto-approve file edits',
+    'Accept this file edit?',
+    '> 1. Yes, accept this change',
+    '  2. No, reject this change'
+  ].join('\n');
+
+  const stateA = approvalPrompt.analyzeApprovalScreen(editScreenA);
+  const stateB = approvalPrompt.analyzeApprovalScreen(editScreenB);
+  assert.equal(stateA.inputRequired, true);
+  assert.equal(stateB.inputRequired, true);
+  assert.equal(stateA.cli, 'antigravity');
+  assert.equal(stateB.cli, 'antigravity');
+  assert.match(stateA.block, /public\/index\.html/);
+  assert.match(stateB.block, /public\/styles\.css/);
+  assert.notEqual(stateA.block, stateB.block, 'distinct file edits must produce distinct approval blocks');
+
+  // Also test unboxed diff above shift+tab hint
+  const unboxedEdit = [
+    'Edit /data/NexTerm/public/app.js',
+    '  10 - const a = 1;',
+    '  10 + const a = 2;',
+    'shift+tab to auto-approve file edits',
+    'Accept this file edit?',
+    '> 1. Yes, accept this change',
+    '  2. No, reject this change'
+  ].join('\n');
+  const unboxedState = approvalPrompt.analyzeApprovalScreen(unboxedEdit);
+  assert.equal(unboxedState.inputRequired, true);
+  assert.match(unboxedState.block, /public\/app\.js/);
+
+  // Verify server stuck-loop detector: catches real stuck screen within window,
+  // but resets when screen changes or time window elapses.
+  const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+  const start = serverSource.indexOf('const APPROVAL_SAME_PROMPT_WINDOW_MS =');
+  const end = serverSource.indexOf('function screenTailText(');
+  assert.ok(start >= 0 && end > start);
+  const crypto = require('crypto');
+  const ctx = vm.createContext({ crypto, approvalPrompt, Date, Number });
+  vm.runInContext(serverSource.slice(start, end), ctx);
+
+  const hashA = ctx.approvalScreenHash(editScreenA);
+  const hashB = ctx.approvalScreenHash(editScreenB);
+  assert.notEqual(hashA, hashB);
+
+  const session = {
+    approvalLastActedKey: 'samekey123456789',
+    approvalLastActedScreenHash: hashA,
+    approvalLastActedAt: 100_000,
+    approvalSamePromptCount: 2
+  };
+  assert.equal(ctx.isSameStuckApprovalPrompt(session, 'samekey123456789', hashA, 103_000), true, 'identical screen within window is stuck');
+  assert.equal(ctx.isSameStuckApprovalPrompt(session, 'samekey123456789', hashB, 103_000), false, 'changed screen content is a new prompt');
+  assert.equal(ctx.isSameStuckApprovalPrompt(session, 'samekey123456789', hashA, 125_000), false, 'elapsed time beyond window is a new prompt');
+});
+
+test('mobile SFTP panel layering, touch-safe upload inputs, and two-stage upload status contracts', () => {
+  const appSourceText = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  const cssText = fs.readFileSync(path.join(__dirname, '../public/styles.css'), 'utf8');
+  const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+
+  // Stacking isolation so xterm helpers / scroll-bottom button cannot cover SFTP toolbar
+  assert.match(cssText, /\.terminal-wrap\s*\{[^}]*z-index:\s*0;[^}]*isolation:\s*isolate;/);
+  assert.match(cssText, /\.sftp-panel\s*\{[^}]*z-index:\s*20;[^}]*isolation:\s*isolate;/);
+  assert.match(cssText, /\.sftp-file-input\s*\{[^}]*opacity:\s*0;/);
+
+  // SFTP file inputs must not use `hidden` (display:none breaks mobile WebView pickers)
+  const markupStart = appSourceText.indexOf('  function sftpPanelMarkup()');
+  const markupEnd = appSourceText.indexOf('  function isMobileDirectoryPickerUnsupported()');
+  assert.ok(markupStart >= 0 && markupEnd > markupStart);
+  const markupCode = appSourceText.slice(markupStart, markupEnd);
+  assert.doesNotMatch(markupCode, /type="file"[^>]*\bhidden\b/);
+  assert.match(markupCode, /class="sftp-file-input"[^>]*data-upload/);
+  assert.match(markupCode, /data-sftp-close/);
+
+  // Both SSH and VNC tabs must share wireSftpPanel
+  const wireCalls = appSourceText.match(/\bwireSftpPanel\(/g) || [];
+  assert.ok(wireCalls.length >= 2, 'SSH and VNC views should both use wireSftpPanel');
+
+  // Two-stage upload feedback & server fastPut
+  assert.match(appSourceText, /xhr\.upload\.onload\s*=/);
+  assert.match(appSourceText, /正在通过 SFTP 写入远端主机/);
+  assert.match(serverSource, /sftp\.fastPut/);
+  assert.match(serverSource, /app\.patch\('\/api\/evolutions\/:id\/status'/);
+});

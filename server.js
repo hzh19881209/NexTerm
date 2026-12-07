@@ -1724,6 +1724,32 @@ app.post('/api/evolutions/:id/verify', auth, csrf, passwordChanged, (req, res) =
   persistEvolutions();
   res.json({ item: publicEvolution(item) });
 });
+app.patch('/api/evolutions/:id/status', auth, csrf, passwordChanged, (req, res) => {
+  refreshEvolutions();
+  const item = findEvolution(req.params.id);
+  if (!item || item.userId !== req.account.id) return res.status(404).json({ error: '进化建议不存在' });
+  const nextStatus = String(req.body?.status || '').trim().toLowerCase();
+  if (!EVOLUTION_VERIFIED_STATUSES.has(nextStatus)) return res.status(400).json({ error: '无效的状态值' });
+  const previousStatus = item.status;
+  item.status = nextStatus;
+  if (nextStatus === 'pending') {
+    item.fixedVersion = '';
+    item.verifiedAt = '';
+  } else if (nextStatus === 'fixed') {
+    if (!item.fixedVersion) item.fixedVersion = APP_VERSION;
+    item.verifiedAt = '';
+  } else if (nextStatus === 'verified') {
+    if (!item.fixedVersion) item.fixedVersion = APP_VERSION;
+    item.verifiedAt = now();
+  } else if (nextStatus === 'rejected') {
+    item.fixedVersion = '';
+    item.verifiedAt = '';
+  }
+  item.updatedAt = now();
+  persistEvolutions();
+  auditEvent('evolution.status_changed', req, req.account, `用户手动将进化建议状态修改为 ${nextStatus}`, { evolutionId: item.id, from: previousStatus, to: nextStatus });
+  res.json({ item: publicEvolution(item) });
+});
 app.get('/api/servers/status', auth, passwordChanged, async (_req, res) => res.json({ servers:await getAllServerStatuses() }));
 app.post('/api/servers', auth, csrf, passwordChanged, (req, res) => {
   try { const server = cleanServerInput(req.body); servers.push(server); writeJson(serversFile, servers); auditEvent('server.created', req, req.account, '已添加服务器', { serverId:server.id, serverName:server.name, host:server.host, port:server.port }); res.status(201).json(publicServer(server)); }
@@ -1834,7 +1860,8 @@ function withSftp(server, action) {
           if (prop === 'list') return (p, opts) => value.call(target, wrap(p), opts);
           if (prop === 'stat') return (p) => value.call(target, wrap(p));
           if (prop === 'get') return (p, dest) => value.call(target, wrap(p), dest);
-          if (prop === 'put') return (src, p) => value.call(target, src, wrap(p));
+          if (prop === 'put') return (src, p, opts) => value.call(target, src, wrap(p), opts);
+          if (prop === 'fastPut') return (src, p, opts) => value.call(target, src, wrap(p), opts);
           if (prop === 'mkdir') return (p, recursive) => value.call(target, wrap(p), recursive);
           if (prop === 'rename') return (from, to) => value.call(target, wrap(from), wrap(to));
           if (prop === 'delete') return (p, recursive) => value.call(target, wrap(p), recursive);
@@ -1909,6 +1936,8 @@ app.delete('/api/servers/:id/files', auth, csrf, passwordChanged, async (req, re
   catch (error) { res.status(400).json({ error: error.message || '删除失败' }); }
 });
 app.post('/api/servers/:id/files/upload', auth, csrf, passwordChanged, sftpUploadMiddleware, async (req, res) => {
+  req.setTimeout(0);
+  res.setTimeout(0);
   const server = serverOr404(req, res);
   if (!server) { if (req.file?.path) fs.promises.unlink(req.file.path).catch(() => {}); return; }
   if (!req.file?.path) return res.status(400).json({ error: '请选择文件' });
@@ -1919,8 +1948,12 @@ app.post('/api/servers/:id/files/upload', auth, csrf, passwordChanged, sftpUploa
     await withSftp(server, async (sftp) => {
       const parent = path.posix.dirname(remote);
       if (parent !== root) await sftp.mkdir(parent, true);
-      const stream = fs.createReadStream(req.file.path);
-      await sftp.put(stream, remote);
+      if (typeof sftp.fastPut === 'function') {
+        await sftp.fastPut(req.file.path, remote, { concurrency: 16, chunkSize: 32768 });
+      } else {
+        const stream = fs.createReadStream(req.file.path);
+        await sftp.put(stream, remote);
+      }
     });
     auditEvent('sftp.upload', req, req.account, '已上传远程文件', { serverId:server.id, path:remote, size:req.file.size });
     res.json({ ok: true, name: req.file.originalname, relativePath });
@@ -2165,11 +2198,31 @@ const APPROVAL_SETTLE_MS = 450;
 const APPROVAL_STABLE_FRAMES = 2;
 const APPROVAL_MAX_ATTEMPTS = 3;
 const APPROVAL_SAME_PROMPT_MAX_KEYS = 2;
+const APPROVAL_SAME_PROMPT_WINDOW_MS = 15_000;
 const APPROVAL_CLI_LABELS = {
   codex: 'Codex CLI',
   antigravity: 'Google Antigravity CLI',
   opencode: 'OpenCode CLI'
 };
+
+function approvalScreenHash(screenText) {
+  const normalized = approvalPrompt.normalizeScreenForApprovalDedup(screenText);
+  return crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 16);
+}
+function isSameStuckApprovalPrompt(session, promptKey, screenHash, nowMs = Date.now()) {
+  if (!session || !promptKey || session.approvalLastActedKey !== promptKey) return false;
+  if (!screenHash || session.approvalLastActedScreenHash !== screenHash) return false;
+  const actedAt = Number(session.approvalLastActedAt || 0);
+  if (!actedAt || nowMs - actedAt > APPROVAL_SAME_PROMPT_WINDOW_MS) return false;
+  return true;
+}
+function clearApprovalActedState(session) {
+  if (!session) return;
+  session.approvalLastActedKey = '';
+  session.approvalLastActedScreenHash = '';
+  session.approvalLastActedAt = 0;
+  session.approvalSamePromptCount = 0;
+}
 
 function screenTailText(session, maxLines = 48) {
   const screen = session?.screen;
@@ -2262,8 +2315,7 @@ function stopSessionApproval(session, reason = 'stopped') {
   session.approvalFrames = 0;
   session.approvalLastScreen = '';
   session.approvalResolving = false;
-  session.approvalLastActedKey = '';
-  session.approvalSamePromptCount = 0;
+  clearApprovalActedState(session);
   // A high-risk / deny prompt is still waiting on the human, so keep the
   // terminal key watcher armed: record whichever menu option the user actually
   // presses (or mark it resolved later when the prompt disappears). Do not
@@ -2342,7 +2394,7 @@ async function evaluateSessionApproval(session) {
   const state = sessionPromptState(session);
   if (!state.inputRequired) {
     session.approvalFrames = 0; session.approvalLastScreen = ''; session.approvalPending = null;
-    session.approvalLastActedKey = ''; session.approvalSamePromptCount = 0;
+    clearApprovalActedState(session);
     return;
   }
   const screen = state.screen;
@@ -2369,12 +2421,19 @@ async function evaluateSessionApproval(session) {
   }
 
   const promptKey = crypto.createHash('sha256').update(state.block || screen).digest('hex').slice(0, 16);
-  // Protect against sending keys into a stuck screen indefinitely: if the
-  // exact same prompt has already been acted on twice and is still visible,
-  // stop and hand control back to the human.
-  if (session.approvalLastActedKey === promptKey && Number(session.approvalSamePromptCount || 0) >= APPROVAL_SAME_PROMPT_MAX_KEYS) {
-    approvalSend(session, { action:'need_human', promptKey, reason:'key_no_effect', message:approvalStopReasonLabel('key_no_effect') });
-    return stopSessionApproval(session, 'key_no_effect');
+  const screenHash = approvalScreenHash(screen);
+  // Protect against sending keys into a stuck screen indefinitely: only treat
+  // it as a stuck loop when the exact same prompt AND screen content stay
+  // unchanged within a short window after the last auto-key press. Otherwise
+  // (e.g. Antigravity showing another "Accept this file edit?" minutes later
+  // for a different file), reset the counter so consecutive edits keep working.
+  if (isSameStuckApprovalPrompt(session, promptKey, screenHash)) {
+    if (Number(session.approvalSamePromptCount || 0) >= APPROVAL_SAME_PROMPT_MAX_KEYS) {
+      approvalSend(session, { action:'need_human', promptKey, reason:'key_no_effect', message:approvalStopReasonLabel('key_no_effect') });
+      return stopSessionApproval(session, 'key_no_effect');
+    }
+  } else if (session.approvalLastActedKey) {
+    clearApprovalActedState(session);
   }
 
   // Deterministic code-level guard: never let an LLM or prompt injection
@@ -2426,7 +2485,7 @@ async function evaluateSessionApproval(session) {
   const latest = sessionPromptState(session);
   if (!latest.inputRequired) {
     session.approvalFrames = 0; session.approvalLastScreen = ''; session.approvalPending = null;
-    session.approvalLastActedKey = ''; session.approvalSamePromptCount = 0;
+    clearApprovalActedState(session);
     approvalSend(session, { action:'resolved', promptKey, reason:'prompt-gone' });
     return;
   }
@@ -2478,10 +2537,16 @@ async function evaluateSessionApproval(session) {
       return stopSessionApproval(session, 'unknown');
     }
     if (!approvalWriteKeys(session, plan.keys, label)) return stopSessionApproval(session, 'write_failed');
-    if (session.approvalLastActedKey === promptKey) {
+    const latestPromptKey = crypto.createHash('sha256').update(latest.block || latest.screen).digest('hex').slice(0, 16);
+    const latestScreenHash = approvalScreenHash(latest.screen);
+    const actedNow = Date.now();
+    if (isSameStuckApprovalPrompt(session, latestPromptKey, latestScreenHash, actedNow)) {
       session.approvalSamePromptCount = Number(session.approvalSamePromptCount || 0) + 1;
+      session.approvalLastActedAt = actedNow;
     } else {
-      session.approvalLastActedKey = promptKey;
+      session.approvalLastActedKey = latestPromptKey;
+      session.approvalLastActedScreenHash = latestScreenHash;
+      session.approvalLastActedAt = actedNow;
       session.approvalSamePromptCount = 1;
     }
     const effectiveChoice = plan.effectiveChoice || decision.choice;
@@ -2522,7 +2587,7 @@ function startSessionApproval(session, modelId) {
   session.approvalStopReason = '';
   if (session.approvalTimer) clearTimeout(session.approvalTimer);
   session.approvalFrames = 0; session.approvalLastScreen = ''; session.approvalPending = null; session.approvalResolving = false;
-  session.approvalLastActedKey = ''; session.approvalSamePromptCount = 0;
+  clearApprovalActedState(session);
   auditEvent('approval.enabled', null, account, '已开启终端自动审批', { sessionId:session.id, serverId:session.serverId, modelId:model.id, modelName:approvalMaskSecrets(model.name) });
   approvalSend(session, approvalStateMessage(session));
   scheduleApprovalScan(session, 300);
@@ -2826,7 +2891,7 @@ function attachVncSession(session, ws) {
 function createSshSession({ sessionId, ownerId, serverId, ws, cols, rows, initialCwd }) {
   const target = findServer(serverId);
   const directory = normalizeInitialCwd(initialCwd);
-  const session = { id: sessionId, ownerId, serverId, ws, client: null, stream: null, connected: false, destroyed: false, seq: 0, screen: null, snapshotPending: null, detachTimer: null, tabId: String(ws?.tabId || '').slice(0, 64), tabName: String(ws?.tabName || '').slice(0, 80), approval: { enabled:false, modelId:'', rememberAll:false, attempts:0 }, approvalGeneration: 0, approvalStopReason: '', approvalTimer: null, approvalFrames: 0, approvalLastScreen: '', approvalPending: null, approvalResolving: false, approvalLastActedKey: '', approvalSamePromptCount: 0, approvalHighRiskPrompt: null, highRiskInput: '', lastApprovalAt: '', lastApprovalKeys: '', initialCwd: directory, currentDirectory: directory, shellPid: null, startupParsed: false, startupBuffer: Buffer.alloc(0), createdAt: now(), lastOutputAt: '', detachedAt: '' };
+  const session = { id: sessionId, ownerId, serverId, ws, client: null, stream: null, connected: false, destroyed: false, seq: 0, screen: null, snapshotPending: null, detachTimer: null, tabId: String(ws?.tabId || '').slice(0, 64), tabName: String(ws?.tabName || '').slice(0, 80), approval: { enabled:false, modelId:'', rememberAll:false, attempts:0 }, approvalGeneration: 0, approvalStopReason: '', approvalTimer: null, approvalFrames: 0, approvalLastScreen: '', approvalPending: null, approvalResolving: false, approvalLastActedKey: '', approvalLastActedScreenHash: '', approvalLastActedAt: 0, approvalSamePromptCount: 0, approvalHighRiskPrompt: null, highRiskInput: '', lastApprovalAt: '', lastApprovalKeys: '', initialCwd: directory, currentDirectory: directory, shellPid: null, startupParsed: false, startupBuffer: Buffer.alloc(0), createdAt: now(), lastOutputAt: '', detachedAt: '' };
   resizeSshSession(session, cols, rows);
   session.screen = new TerminalScreen(session.cols, session.rows);
   sshSessions.set(session.id, session);

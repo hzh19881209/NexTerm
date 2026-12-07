@@ -181,7 +181,7 @@
     const style = serverColor ? ` style="--connection-color:${serverColor}"` : '';
     return `<svg class="connection-icon ${connected ? 'connected' : 'disconnected'}${attention ? ' attention' : ''}${auto ? ' auto' : ''}${serverColor ? ' has-server-color' : ''}"${style} viewBox="0 0 24 24" role="img" aria-label="${auto ? '自动审批已开启（点击关闭）' : '点击开启自动审批'}"><path class="connection-bolt" d="M13.7 2.5 5.4 13.3h6.2l-1.3 8.2 8.3-11h-6.2l1.3-8Z"/>${connected ? '' : '<path class="connection-slash" d="M4.5 4.5 19.5 19.5"/>'}</svg>`;
   };
-  const CLIENT_BUILD_TAG = 'nexterm-evolution-57-mobile-ux';
+  const CLIENT_BUILD_TAG = 'nexterm-evolution-58-sftp-agy-evolution';
   const notify = (message, type = 'info') => {
     const toast = document.createElement('div');
     toast.className = type === 'error' ? 'toast toast-error' : 'toast';
@@ -453,32 +453,95 @@
   // exact same file-management UI. The panel talks to /api/servers/:id/files,
   // which the server routes to a plain SFTP client for Windows hosts.
   function sftpPanelMarkup() {
-    return `<div class="sftp-toolbar"><button class="ghost-btn" data-up>←</button><input class="path-input" value="/" /><button class="ghost-btn" data-refresh>刷新</button><button class="ghost-btn" data-mkdir>新建目录</button><label class="ghost-btn" style="cursor:pointer">上传<input type="file" data-upload multiple hidden /></label><label class="ghost-btn" style="cursor:pointer">上传文件夹<input type="file" data-upload-directory webkitdirectory directory multiple hidden /></label><button class="ghost-btn" type="button" data-sftp-close title="关闭文件面板">关闭</button></div><div class="upload-status hidden" data-upload-status role="status" aria-live="polite"><div class="upload-meta"><span data-upload-label>准备上传</span><span class="upload-percent" data-upload-percent>0%</span><button class="secondary danger" type="button" data-upload-cancel>取消上传</button></div><progress data-upload-progress max="100" value="0"></progress><div class="upload-detail" data-upload-detail></div></div><div class="file-list"><div class="file-row head"><span>名称</span><span>大小</span><span>修改时间</span><span></span></div><div data-files></div></div>`;
+    return `<div class="sftp-toolbar"><div class="sftp-toolbar-nav"><button class="ghost-btn" type="button" data-up aria-label="上一级目录">←</button><input class="path-input" value="/" aria-label="当前路径" /><button class="ghost-btn" type="button" data-sftp-close title="关闭文件面板">关闭</button></div><div class="sftp-toolbar-actions"><button class="ghost-btn" type="button" data-refresh>刷新</button><button class="ghost-btn" type="button" data-mkdir>新建目录</button><label class="ghost-btn sftp-upload-btn"><span>上传</span><input type="file" class="sftp-file-input" data-upload multiple /></label><label class="ghost-btn sftp-upload-btn" data-upload-directory-wrap><span>上传文件夹</span><input type="file" class="sftp-file-input" data-upload-directory webkitdirectory directory multiple /></label></div></div><div class="upload-status hidden" data-upload-status role="status" aria-live="polite"><div class="upload-meta"><span data-upload-label>准备上传</span><span class="upload-percent" data-upload-percent>0%</span><button class="secondary danger" type="button" data-upload-cancel>取消上传</button></div><progress data-upload-progress max="100" value="0"></progress><div class="upload-detail" data-upload-detail></div></div><div class="file-list"><div class="file-row head"><span>名称</span><span>大小</span><span>修改时间</span><span></span></div><div data-files></div></div>`;
+  }
+  function isMobileDirectoryPickerUnsupported() {
+    const ua = String(navigator.userAgent || '');
+    const isMobileUa = /Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(ua);
+    const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    return isMobileUa || (isMobileLayout() && coarse);
+  }
+  async function collectDirectoryPickerFiles(dirHandle, prefix = '') {
+    const collected = [];
+    const base = prefix ? `${prefix}/${dirHandle.name}` : dirHandle.name;
+    for await (const [, handle] of dirHandle.entries()) {
+      if (handle.kind === 'file') {
+        const file = await handle.getFile();
+        collected.push({ file, relativePath: `${base}/${handle.name}` });
+      } else if (handle.kind === 'directory') {
+        const nested = await collectDirectoryPickerFiles(handle, base);
+        collected.push(...nested);
+      }
+    }
+    return collected;
   }
   // Wire the SFTP panel inside `view` for `tab`. resolveInitialDir returns a
   // promise for the starting directory (terminal cwd for SSH, "/" for Windows).
-  function wireSftpPanel(tab, view, resolveInitialDir) {
+  function wireSftpPanel(tab, view, resolveInitialDir, options = {}) {
+    const loadingText = options.loadingText || '正在加载目录…';
+    const sftpBtn = $('[data-sftp]', view);
+    const syncSftpToggleBtn = () => {
+      if (!sftpBtn) return;
+      sftpBtn.classList.toggle('active', Boolean(tab.sftp));
+      sftpBtn.setAttribute('aria-expanded', String(Boolean(tab.sftp)));
+    };
     const toggleSftp = async (open = !tab.sftp) => {
-      tab.sftp = open;
+      tab.sftp = Boolean(open);
       const panel = $('.sftp-panel', view);
       panel.classList.toggle('hidden', !tab.sftp);
+      syncSftpToggleBtn();
       if (!tab.sftp) return;
+      if (document.activeElement instanceof HTMLElement && !panel.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
+      $('[data-files]', panel).innerHTML = `<div class="empty">${escapeHtml(loadingText)}</div>`;
       const currentDirectory = await resolveInitialDir();
       if (!tab.sftp || !state.tabs.has(tab.id)) return;
       if (currentDirectory === null) return; // caller already rendered a hint
-      $('[data-files]', panel).innerHTML = '<div class="empty">正在加载目录…</div>';
       loadFiles(tab, currentDirectory || tab.currentDirectory || tab.initialCwd || $('.path-input', panel).value || '/');
     };
     tab.openSftp = () => toggleSftp(true);
-    $('[data-sftp-close]', view).onclick = () => toggleSftp(false);
-    const sftpBtn = $('[data-sftp]', view); if (sftpBtn) sftpBtn.onclick = () => toggleSftp();
+    const closeBtn = $('[data-sftp-close]', view);
+    if (closeBtn) closeBtn.onclick = (event) => { event.preventDefault(); event.stopPropagation(); toggleSftp(false); };
+    if (sftpBtn) sftpBtn.onclick = () => toggleSftp();
+    const pathInput = $('.path-input', view);
+    if (pathInput) {
+      pathInput.onkeydown = (event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          loadFiles(tab, pathInput.value);
+        }
+      };
+    }
     $('[data-refresh]', view).onclick = () => loadFiles(tab, $('.path-input', view).value);
     $('[data-up]', view).onclick = () => { const current = sftpPath($('.path-input', view).value); loadFiles(tab, current === '/' ? '/' : current.split('/').slice(0, -1).join('/') || '/'); };
     $('[data-mkdir]', view).onclick = async () => { const name = prompt('目录名称'); if (!name) return; try { await api(`/api/servers/${tab.serverId}/files/mkdir`, { method: 'POST', body: JSON.stringify({ path: $('.path-input', view).value, name }) }); loadFiles(tab, $('.path-input', view).value); } catch (e) { notify(e.message, 'error'); } };
-    const handleUploadSelection = (event) => { const input = event.currentTarget; const files = [...input.files]; if (!files.length) return; startUploads(tab, files, view, input); };
-    $('[data-upload]', view).onchange = handleUploadSelection;
-    $('[data-upload-directory]', view).onchange = handleUploadSelection;
+    const uploadInput = $('[data-upload]', view);
+    const uploadDirInput = $('[data-upload-directory]', view);
+    const handleUploadSelection = (event) => { const input = event.currentTarget; const files = [...(input.files || [])]; if (!files.length) return; startUploads(tab, files, view, input); };
+    if (uploadInput) uploadInput.onchange = handleUploadSelection;
+    if (uploadDirInput) {
+      uploadDirInput.onchange = handleUploadSelection;
+      uploadDirInput.onclick = async (event) => {
+        if (!isMobileDirectoryPickerUnsupported()) return;
+        event.preventDefault();
+        if (typeof window.showDirectoryPicker === 'function') {
+          try {
+            const dirHandle = await window.showDirectoryPicker();
+            const entries = await collectDirectoryPickerFiles(dirHandle);
+            if (!entries.length) { notify('所选文件夹中没有可上传的文件', 'info'); return; }
+            startUploads(tab, entries, view, null);
+          } catch (error) {
+            if (error?.name !== 'AbortError') notify(error?.message || '无法读取文件夹', 'error');
+          }
+          return;
+        }
+        notify('当前手机浏览器不支持直接选择文件夹，已为你打开多文件上传（可多选文件或上传压缩包）', 'info');
+        uploadInput?.click();
+      };
+    }
     const uploadCancelBtn = $('[data-upload-cancel]', view); if (uploadCancelBtn) uploadCancelBtn.onclick = () => { tab.upload?.currentXhr?.abort(); };
+    syncSftpToggleBtn();
     return toggleSftp;
   }
   function createTabState(server, options = {}) {
@@ -2308,7 +2371,7 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
   function createTabView(tab) {
     const server = state.servers.find((item) => item.id === tab.serverId);
     if (tab.kind === 'vnc') return createVncTabView(tab, server);
-    const view = document.createElement('div'); view.className = tab.id === state.activeTab ? 'session' : 'session hidden'; view.dataset.sessionId = tab.id; view.innerHTML = `<div class="terminal-wrap"><div class="terminal"></div><button type="button" class="terminal-scroll-bottom hidden" data-scroll-bottom aria-label="回到底部" title="回到底部">↓ 回到底部</button></div><div class="keybar" role="toolbar" aria-label="快捷按键"><button type="button" data-key="\u001b">ESC</button><button type="button" data-key="\t">TAB</button><button type="button" data-ctrl-toggle aria-pressed="false" title="切换 Ctrl 组合键">CTRL</button><button type="button" data-key="\u0003">^C</button><button type="button" data-key="\u0004">^D</button><span class="keybar-sep" aria-hidden="true"></span><button type="button" data-key="\u001b[A" aria-label="方向上">↑</button><button type="button" data-key="\u001b[B" aria-label="方向下">↓</button><button type="button" data-key="\u001b[D" aria-label="方向左">←</button><button type="button" data-key="\u001b[C" aria-label="方向右">→</button><span class="keybar-sep" aria-hidden="true"></span><button type="button" data-key="/">/</button><button type="button" data-key="-">-</button><button type="button" data-key="|">|</button><button type="button" data-key="~">~</button><button type="button" data-key="\u001b[5~">PgUp</button><button type="button" data-key="\u001b[6~">PgDn</button><span class="keybar-sep" aria-hidden="true"></span><button type="button" data-paste-btn title="粘贴剪贴板">粘贴</button><button type="button" data-font-delta="-1" aria-label="缩小终端字号">A-</button><button type="button" data-font-delta="1" aria-label="放大终端字号">A+</button></div><div class="session-bar"><span class="session-host-info">${escapeHtml(server.host)} · ${escapeHtml(server.username)}</span><span class="approval-badge hidden" role="button" tabindex="0" data-approval-history title="点击查看自动审批记录" aria-label="查看自动审批记录"></span><span class="grow"></span><button class="ghost-btn session-action" data-sftp title="打开 SFTP 文件管理">${ICONS.sftp}<span>SFTP</span></button><button class="ghost-btn session-action" data-reconnect title="重新连接 SSH 会话">${ICONS.reconnect}<span>重新连接</span></button></div><div class="sftp-panel hidden"><div class="sftp-toolbar"><button class="ghost-btn" data-up aria-label="上一级目录">←</button><input class="path-input" value="/" /><button class="ghost-btn" data-refresh>刷新</button><button class="ghost-btn" data-mkdir>新建目录</button><label class="ghost-btn" style="cursor:pointer">上传<input type="file" data-upload multiple hidden /></label><label class="ghost-btn" style="cursor:pointer">上传文件夹<input type="file" data-upload-directory webkitdirectory directory multiple hidden /></label><button class="ghost-btn" type="button" data-sftp-close title="关闭文件面板">关闭</button></div><div class="upload-status hidden" data-upload-status role="status" aria-live="polite"><div class="upload-meta"><span data-upload-label>准备上传</span><span class="upload-percent" data-upload-percent>0%</span><button class="secondary danger" type="button" data-upload-cancel>取消上传</button></div><progress data-upload-progress max="100" value="0"></progress><div class="upload-detail" data-upload-detail></div></div><div class="file-list"><div class="file-row head"><span>名称</span><span>大小</span><span>修改时间</span><span></span></div><div data-files></div></div></div>`;
+    const view = document.createElement('div'); view.className = tab.id === state.activeTab ? 'session' : 'session hidden'; view.dataset.sessionId = tab.id; view.innerHTML = `<div class="terminal-wrap"><div class="terminal"></div><button type="button" class="terminal-scroll-bottom hidden" data-scroll-bottom aria-label="回到底部" title="回到底部">↓ 回到底部</button></div><div class="keybar" role="toolbar" aria-label="快捷按键"><button type="button" data-key="\u001b">ESC</button><button type="button" data-key="\t">TAB</button><button type="button" data-ctrl-toggle aria-pressed="false" title="切换 Ctrl 组合键">CTRL</button><button type="button" data-key="\u0003">^C</button><button type="button" data-key="\u0004">^D</button><span class="keybar-sep" aria-hidden="true"></span><button type="button" data-key="\u001b[A" aria-label="方向上">↑</button><button type="button" data-key="\u001b[B" aria-label="方向下">↓</button><button type="button" data-key="\u001b[D" aria-label="方向左">←</button><button type="button" data-key="\u001b[C" aria-label="方向右">→</button><span class="keybar-sep" aria-hidden="true"></span><button type="button" data-key="/">/</button><button type="button" data-key="-">-</button><button type="button" data-key="|">|</button><button type="button" data-key="~">~</button><button type="button" data-key="\u001b[5~">PgUp</button><button type="button" data-key="\u001b[6~">PgDn</button><span class="keybar-sep" aria-hidden="true"></span><button type="button" data-paste-btn title="粘贴剪贴板">粘贴</button><button type="button" data-font-delta="-1" aria-label="缩小终端字号">A-</button><button type="button" data-font-delta="1" aria-label="放大终端字号">A+</button></div><div class="session-bar"><span class="session-host-info">${escapeHtml(server.host)} · ${escapeHtml(server.username)}</span><span class="approval-badge hidden" role="button" tabindex="0" data-approval-history title="点击查看自动审批记录" aria-label="查看自动审批记录"></span><span class="grow"></span><button class="ghost-btn session-action" type="button" data-sftp title="打开 SFTP 文件管理">${ICONS.sftp}<span>SFTP</span></button><button class="ghost-btn session-action" type="button" data-reconnect title="重新连接 SSH 会话">${ICONS.reconnect}<span>重新连接</span></button></div><div class="sftp-panel hidden">${sftpPanelMarkup()}</div>`;
     $('#content').appendChild(view);
     tab.view = view;
     tab.ctrlArmed = false;
@@ -2666,16 +2729,7 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
       if (tab.ctrlArmed) setCtrlArmed(false);
       if (tab.ws?.readyState === WebSocket.OPEN) tab.ws.send(JSON.stringify({ type:'input', data:btoa(unescape(encodeURIComponent(value))) }));
     });
-    const toggleSftp = async (open = !tab.sftp) => {
-      tab.sftp = open;
-      const panel = $('.sftp-panel', view);
-      panel.classList.toggle('hidden', !tab.sftp);
-      if (!tab.sftp) return;
-      $('[data-files]', panel).innerHTML = '<div class="empty">正在定位终端当前目录…</div>';
-      const currentDirectory = await requestTabCwd(tab);
-      if (!tab.sftp || !state.tabs.has(tab.id)) return;
-      loadFiles(tab, currentDirectory || tab.currentDirectory || tab.initialCwd || $('.path-input', panel).value || '/');
-    }; tab.openSftp = () => toggleSftp(true);
+    wireSftpPanel(tab, view, () => requestTabCwd(tab), { loadingText: '正在定位终端当前目录…' });
     view.querySelectorAll('[data-approval-history]').forEach((trigger) => {
       trigger.onclick = (event) => { event.stopPropagation(); openApprovalHistoryModal(tab); };
       trigger.onkeydown = (event) => {
@@ -2686,7 +2740,7 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
         }
       };
     });
-    $('[data-sftp]', view).onclick = () => toggleSftp(); $('[data-sftp-close]', view).onclick = () => toggleSftp(false); $('[data-reconnect]', view).onclick = () => reconnectTab(tab); $('[data-refresh]', view).onclick = () => loadFiles(tab, $('.path-input', view).value); $('[data-up]', view).onclick = () => { const current = sftpPath($('.path-input', view).value); loadFiles(tab, current === '/' ? '/' : current.split('/').slice(0,-1).join('/') || '/'); }; $('[data-mkdir]', view).onclick = async () => { const name = prompt('目录名称'); if (!name) return; try { await api(`/api/servers/${tab.serverId}/files/mkdir`, { method:'POST', body:JSON.stringify({ path:$('.path-input', view).value, name }) }); loadFiles(tab, $('.path-input', view).value); } catch (e) { notify(e.message, 'error'); } }; const handleUploadSelection = (event) => { const input = event.currentTarget; const files = [...input.files]; if (!files.length) return; startUploads(tab, files, view, input); }; $('[data-upload]', view).onchange = handleUploadSelection; $('[data-upload-directory]', view).onchange = handleUploadSelection;
+    $('[data-reconnect]', view).onclick = () => reconnectTab(tab);
   }
   function uploadErrorMessage(xhr) {
     try { const body = xhr.responseType === 'json' ? xhr.response : JSON.parse(xhr.responseText || '{}'); return body?.error || '上传失败'; } catch { return '上传失败'; }
@@ -2708,9 +2762,20 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
     notify(message, type);
   }
   function startUploads(tab, files, view, input) {
-    if (tab.upload?.active) { notify('已有文件正在上传，请先取消当前上传', 'error'); input.value = ''; return; }
+    if (tab.upload?.active) { notify('已有文件正在上传，请先取消当前上传', 'error'); if (input) input.value = ''; return; }
     if (view.uploadHideTimer) { clearTimeout(view.uploadHideTimer); view.uploadHideTimer = null; }
-    const rootPath = sftpPath($('.path-input', view).value); const uploadSession = `upload-${Date.now().toString(36)}`; const isDirectoryPick = input.hasAttribute('data-upload-directory'); const entries = files.map((file, index) => { const baseName = String(file.name || '').replace(/[\/:*?"<>|]/g, '_') || 'file'; const rawRelative = String(file.webkitRelativePath || '').replace(/\\/g, '/'); const segments = rawRelative.split('/').filter((segment) => segment && segment !== '.'); const relativePath = isDirectoryPick && segments.length ? segments.join('/') : `${uploadSession}/upload-${index + 1}-${baseName}`; return { file, relativePath }; });
+    const rootPath = sftpPath($('.path-input', view).value);
+    const uploadSession = `upload-${Date.now().toString(36)}`;
+    const isDirectoryPick = Boolean(input && input.hasAttribute('data-upload-directory'));
+    const entries = files.map((item, index) => {
+      const file = item && item.file instanceof File ? item.file : item;
+      const presetRelative = item && typeof item.relativePath === 'string' ? item.relativePath : '';
+      const baseName = String(file.name || '').replace(/[\/:*?"<>|]/g, '_') || 'file';
+      const rawRelative = String(presetRelative || file.webkitRelativePath || '').replace(/\\/g, '/');
+      const segments = rawRelative.split('/').filter((segment) => segment && segment !== '.');
+      const relativePath = (isDirectoryPick || presetRelative) && segments.length ? segments.join('/') : `${uploadSession}/upload-${index + 1}-${baseName}`;
+      return { file, relativePath };
+    });
     const upload = { active: true, currentXhr: null, cancelled: false, index: 0, totalBytes: entries.reduce((sum, entry) => sum + entry.file.size, 0), sentBytes: 0 }; tab.upload = upload;
     const cancelButton = $('[data-upload-cancel]', view); if (cancelButton) cancelButton.onclick = () => { if (tab.upload !== upload) return; upload.cancelled = true; cancelButton.disabled = true; upload.currentXhr?.abort(); };
     const sendNext = () => {
@@ -2718,9 +2783,37 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
       if (upload.cancelled) { tab.upload = null; finishUpload(tab, view, input, '上传已取消', 'cancelled'); return; }
       const entry = entries[upload.index]; if (!entry) { tab.upload = null; finishUpload(tab, view, input, `上传完成（${entries.length} 个文件）`); loadFiles(tab, rootPath); return; }
       const form = new FormData(); form.append('file', entry.file); form.append('path', rootPath); form.append('relativePath', entry.relativePath);
-      const xhr = new XMLHttpRequest(); upload.currentXhr = xhr; const fileNumber = upload.index + 1; setUploadStatus(view, { label: `上传 ${entry.relativePath}`, percent: upload.totalBytes ? Math.round((upload.sentBytes / upload.totalBytes) * 100) : 0, detail: `${fileNumber} / ${entries.length} · ${formatSize(upload.sentBytes)} / ${formatSize(upload.totalBytes)}`, cancellable: true });
+      const xhr = new XMLHttpRequest(); upload.currentXhr = xhr; xhr.timeout = 0; const fileNumber = upload.index + 1;
+      const initialPercent = upload.totalBytes ? Math.min(99, Math.round((upload.sentBytes / upload.totalBytes) * 100)) : 0;
+      setUploadStatus(view, { label: `上传 ${entry.relativePath}`, percent: initialPercent, detail: `${fileNumber} / ${entries.length} · ${formatSize(upload.sentBytes)} / ${formatSize(upload.totalBytes)}`, cancellable: true });
       xhr.open('POST', `/api/servers/${tab.serverId}/files/upload`); xhr.withCredentials = true; if (state.csrfToken) xhr.setRequestHeader('X-CSRF-Token', state.csrfToken); xhr.responseType = 'json';
-      xhr.upload.onprogress = (event) => { if (!event.lengthComputable || tab.upload !== upload) return; const loaded = upload.sentBytes + event.loaded; const percent = upload.totalBytes ? Math.round((loaded / upload.totalBytes) * 100) : 0; setUploadStatus(view, { label: `上传 ${entry.relativePath}`, percent, detail: `${fileNumber} / ${entries.length} · ${formatSize(loaded)} / ${formatSize(upload.totalBytes)}`, cancellable: true }); };
+      xhr.upload.onprogress = (event) => {
+        if (!event.lengthComputable || tab.upload !== upload) return;
+        const clampedLoaded = Math.min(entry.file.size, event.loaded);
+        const loaded = upload.sentBytes + clampedLoaded;
+        const rawPercent = upload.totalBytes ? Math.round((loaded / upload.totalBytes) * 100) : 0;
+        const percent = Math.min(99, rawPercent);
+        const transferringRemote = event.total > 0 && event.loaded >= event.total;
+        setUploadStatus(view, {
+          label: transferringRemote ? `写入远端 ${entry.relativePath}` : `上传 ${entry.relativePath}`,
+          percent,
+          detail: transferringRemote
+            ? `${fileNumber} / ${entries.length} · 已上传至服务，正在通过 SFTP 写入远端主机…`
+            : `${fileNumber} / ${entries.length} · ${formatSize(loaded)} / ${formatSize(upload.totalBytes)}`,
+          cancellable: true
+        });
+      };
+      xhr.upload.onload = () => {
+        if (tab.upload !== upload) return;
+        const loaded = upload.sentBytes + entry.file.size;
+        const percent = upload.totalBytes ? Math.min(99, Math.round((loaded / upload.totalBytes) * 100)) : 99;
+        setUploadStatus(view, {
+          label: `写入远端 ${entry.relativePath}`,
+          percent,
+          detail: `${fileNumber} / ${entries.length} · 已上传至服务，正在通过 SFTP 写入远端主机…`,
+          cancellable: true
+        });
+      };
       xhr.onload = () => { if (tab.upload !== upload) return; if (xhr.status === 401) { finishUpload(tab, view, input, '登录已过期，请重新登录', 'error'); logout(); return; } if (xhr.status >= 200 && xhr.status < 300) { upload.sentBytes += entry.file.size; upload.index += 1; sendNext(); } else { tab.upload = null; finishUpload(tab, view, input, uploadErrorMessage(xhr), 'error'); } };
       xhr.onerror = () => { if (tab.upload === upload) { tab.upload = null; finishUpload(tab, view, input, '上传失败，请检查网络连接', 'error'); } };
       xhr.onabort = () => { if (tab.upload !== upload) return; if (tab.manualClose) { tab.upload = null; if (input) input.value = ''; return; } if (upload.cancelled) { tab.upload = null; finishUpload(tab, view, input, '上传已取消', 'cancelled'); } else { tab.upload = null; finishUpload(tab, view, input, '上传已中止', 'error'); } };
@@ -2833,14 +2926,19 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
       list.innerHTML = slice.map((item) => {
         const expanded = item.id === expandedId;
         const reopenLabel = item.status === 'pending' && item.reopenCount > 0 ? ` · ${item.reopenCount} 次仍未修复` : '';
-        const actions = item.status === 'fixed'
-          ? '<div class="evolution-actions"><button class="primary evolution-confirm" type="button" data-evolution-verify="' + escapeHtml(item.id) + '" data-action="confirm">确认已修复</button><button class="secondary" type="button" data-evolution-verify="' + escapeHtml(item.id) + '" data-action="reopen">仍未修复</button></div>'
+        const quickButtons = item.status === 'fixed'
+          ? '<button class="primary evolution-confirm" type="button" data-evolution-verify="' + escapeHtml(item.id) + '" data-action="confirm">确认已修复</button><button class="secondary" type="button" data-evolution-verify="' + escapeHtml(item.id) + '" data-action="reopen">仍未修复</button>'
           : item.status === 'verified'
-            ? '<div class="evolution-actions"><button class="secondary" type="button" data-evolution-verify="' + escapeHtml(item.id) + '" data-action="reopen">重新打开</button></div>'
+            ? '<button class="secondary" type="button" data-evolution-verify="' + escapeHtml(item.id) + '" data-action="reopen">重新打开</button>'
             : '';
+        const statusOptions = ['pending', 'fixed', 'verified', 'rejected']
+          .map((key) => `<option value="${key}"${item.status === key ? ' selected' : ''}>${escapeHtml(EVOLUTION_STATUS_LABELS[key])}</option>`)
+          .join('');
+        const statusControl = `<label class="evolution-status-control"><span>状态</span><select class="evolution-status-select" data-evolution-status-select="${escapeHtml(item.id)}" aria-label="修改状态">${statusOptions}</select></label>`;
+        const actions = `<div class="evolution-actions">${quickButtons}${statusControl}</div>`;
         const meta = `<span class="evolution-kind ${escapeHtml(item.kind)}">${item.kind === 'bug' ? 'bug' : '建议'}</span><span>${escapeHtml(EVOLUTION_STATUS_LABELS[item.status] || '待处理')}${reopenLabel ? escapeHtml(reopenLabel) : ''}</span><span>${escapeHtml(new Date(item.createdAt).toLocaleString())}</span>`;
         const detail = `<div class="evolution-detail"><p class="evolution-item-text">${escapeHtml(item.text)}</p><div class="evolution-item-meta">${meta}${item.fixedVersion ? `<span>修复于 ${escapeHtml(item.fixedVersion)}</span>` : ''}${item.verifiedAt ? `<span>确认于 ${escapeHtml(new Date(item.verifiedAt).toLocaleString())}</span>` : ''}${item.note ? `<span class="evolution-note">${escapeHtml(item.note)}</span>` : ''}</div>${actions}</div>`;
-        return `<div class="evolution-item ${escapeHtml(item.status)}${expanded ? ' expanded' : ''}" data-evolution-id="${escapeHtml(item.id)}">${evolutionStatusIcon(item.status)}<div class="evolution-item-main"><button type="button" class="evolution-summary" data-evolution-toggle="${escapeHtml(item.id)}"><span class="evolution-summary-text">${escapeHtml(item.text)}</span><span class="evolution-caret">${expanded ? '▾' : '▸'}</span></button>${expanded ? detail : `<div class="evolution-item-meta collapsed">${meta}</div>`}</div></div>`;
+        return `<div class="evolution-item ${escapeHtml(item.status)}${expanded ? ' expanded' : ''}" data-evolution-id="${escapeHtml(item.id)}">${evolutionStatusIcon(item.status)}<div class="evolution-item-main"><button type="button" class="evolution-summary" data-evolution-toggle="${escapeHtml(item.id)}"><span class="evolution-summary-text">${escapeHtml(item.text)}</span><span class="evolution-caret">${expanded ? '▾' : '▸'}</span></button>${expanded ? detail : `<div class="evolution-item-meta collapsed">${meta}</div>`}</div><button type="button" class="icon-btn evolution-delete" data-evolution-delete="${escapeHtml(item.id)}" title="删除记录" aria-label="删除记录">×</button></div>`;
       }).join('');
       list.querySelectorAll('[data-evolution-toggle]').forEach((button) => {
         button.onclick = () => { const target = button.dataset.evolutionToggle; expandedId = expandedId === target ? '' : target; renderPage(); };
@@ -2851,6 +2949,41 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
           try {
             await api(`/api/evolutions/${encodeURIComponent(button.dataset.evolutionVerify)}/verify`, { method:'POST', body:JSON.stringify({ action:button.dataset.action }) });
             notify(button.dataset.action === 'reopen' ? '已退回待处理，AI IDE 下次开发会重新处理' : '已确认修复，该条记录闭环');
+            await loadList();
+          } catch (e) { notify(e.message, 'error'); button.disabled = false; }
+        };
+      });
+      list.querySelectorAll('[data-evolution-status-select]').forEach((select) => {
+        select.onchange = async () => {
+          const itemId = select.dataset.evolutionStatusSelect;
+          const nextStatus = select.value;
+          select.disabled = true;
+          try {
+            await api(`/api/evolutions/${encodeURIComponent(itemId)}/status`, { method:'PATCH', body:JSON.stringify({ status: nextStatus }) });
+            notify(`状态已更新为「${EVOLUTION_STATUS_LABELS[nextStatus] || nextStatus}」`);
+            await loadList();
+          } catch (e) { notify(e.message, 'error'); await loadList(); }
+        };
+      });
+      list.querySelectorAll('[data-evolution-delete]').forEach((button) => {
+        button.onclick = async (event) => {
+          event.stopPropagation();
+          const itemId = button.dataset.evolutionDelete;
+          const record = allItems.find((entry) => entry.id === itemId);
+          const preview = record ? String(record.text || '').slice(0, 120) : '';
+          const confirmed = await openConfirmDialog({
+            title: '删除进化记录？',
+            message: '删除后该条目将从列表中永久移除，无法恢复。',
+            detail: preview,
+            confirmLabel: '确认删除',
+            tone: 'warning'
+          });
+          if (!confirmed) return;
+          button.disabled = true;
+          try {
+            await api(`/api/evolutions/${encodeURIComponent(itemId)}`, { method:'DELETE' });
+            if (expandedId === itemId) expandedId = '';
+            notify('已删除该条进化记录');
             await loadList();
           } catch (e) { notify(e.message, 'error'); button.disabled = false; }
         };
