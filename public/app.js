@@ -181,7 +181,7 @@
     const style = serverColor ? ` style="--connection-color:${serverColor}"` : '';
     return `<svg class="connection-icon ${connected ? 'connected' : 'disconnected'}${attention ? ' attention' : ''}${auto ? ' auto' : ''}${serverColor ? ' has-server-color' : ''}"${style} viewBox="0 0 24 24" role="img" aria-label="${auto ? '自动审批已开启（点击关闭）' : '点击开启自动审批'}"><path class="connection-bolt" d="M13.7 2.5 5.4 13.3h6.2l-1.3 8.2 8.3-11h-6.2l1.3-8Z"/>${connected ? '' : '<path class="connection-slash" d="M4.5 4.5 19.5 19.5"/>'}</svg>`;
   };
-  const CLIENT_BUILD_TAG = 'nexterm-evolution-59-vim-scroll-bg-resync';
+  const CLIENT_BUILD_TAG = 'nexterm-evolution-60-codex-mouse-sgr-snapshot';
   const notify = (message, type = 'info') => {
     const toast = document.createElement('div');
     toast.className = type === 'error' ? 'toast toast-error' : 'toast';
@@ -1956,12 +1956,26 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
       }
     } catch { /* internal write buffer clear is best-effort */ }
   }
+  function encodeBinaryBase64(data) {
+    const value = String(data || '');
+    let latin1 = '';
+    for (let i = 0; i < value.length; i += 1) latin1 += String.fromCharCode(value.charCodeAt(i) & 0xff);
+    return btoa(latin1);
+  }
+  const SGR_MOUSE_REPORT_RE = /^\u001b\[<\d+;\d+;\d+[Mm]$/;
+  function isMouseReportInput(data) {
+    return typeof data === 'string' && SGR_MOUSE_REPORT_RE.test(data);
+  }
   function armResyncGuard(tab) {
     if (!tab) return;
     if (tab.resyncGuardTimer) clearTimeout(tab.resyncGuardTimer);
     tab.resyncGuardTimer = setTimeout(() => {
       tab.resyncGuardTimer = null;
       tab.awaitingSnapshotResync = false;
+      if (tab.restoring) {
+        tab.restoring = false;
+        if (tab.terminal?.element) tab.terminal.element.style.visibility = '';
+      }
     }, 5000);
   }
   function requestTabSnapshotResync(tab) {
@@ -2567,7 +2581,7 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
       const show = Boolean(buffer && buffer.type === 'normal' && Number(buffer.baseY || 0) > 0 && (Number(buffer.baseY) - Number(buffer.viewportY)) >= 2);
       scrollBottomBtn.classList.toggle('hidden', !show);
     };
-    tab.terminal = window.Terminal ? new window.Terminal({ cursorBlink:true, scrollback:10000, allowProposedApi:true, customGlyphs:true, fontSize:effectiveTerminalFontSize(), fontFamily:'"SFMono-Regular",Consolas,"Liberation Mono","Noto Sans Mono CJK SC",monospace', rescaleOverlappingGlyphs:true, rightClickSelectsWord:false, theme:{ background:'#0b1119', foreground:'#d8e4f0', cursor:'#66e3b4', selectionBackground:'#27536a' }, convertEol:false }) : null;
+    tab.terminal = window.Terminal ? new window.Terminal({ cursorBlink:true, scrollback:10000, allowProposedApi:true, customGlyphs:true, fontSize:effectiveTerminalFontSize(), fontFamily:'"SFMono-Regular",Consolas,"Liberation Mono","Noto Sans Mono CJK SC",monospace', rescaleOverlappingGlyphs:true, rightClickSelectsWord:false, macOptionClickForcesSelection:true, theme:{ background:'#0b1119', foreground:'#d8e4f0', cursor:'#66e3b4', selectionBackground:'#27536a' }, convertEol:false }) : null;
     if (tab.terminal) {
       if (window.Unicode11Addon?.Unicode11Addon) {
         try {
@@ -2602,15 +2616,24 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
       if (tab.id === state.activeTab) requestAnimationFrame(() => requestAnimationFrame(() => { if (!view.classList.contains('hidden')) { syncActiveTerminalRenderer(tab); fitTerminal(tab); sendResize(tab); scrollTerminalToBottom(tab, true); } }));
       tab.terminal.onData((rawData) => {
         if (tab.restoring) return;
+        const mouseReport = isMouseReportInput(rawData);
         let data = rawData;
-        if (tab.ctrlArmed && typeof data === 'string' && data.length === 1) {
+        if (!mouseReport && tab.ctrlArmed && typeof data === 'string' && data.length === 1) {
           const code = data.charCodeAt(0);
           if ((code >= 64 && code <= 95) || (code >= 97 && code <= 122)) data = String.fromCharCode(code & 0x1f);
           setCtrlArmed(false);
         }
-        tab.followOutput = true;
         if (tab.ws?.readyState === WebSocket.OPEN) tab.ws.send(JSON.stringify({ type:'input', data:btoa(unescape(encodeURIComponent(data))) }));
+        if (mouseReport) return;
+        tab.followOutput = true;
         if (!terminalAtBottom(tab)) requestAnimationFrame(() => { if (tab.followOutput !== false && !terminalUserScrolling(tab)) { tab.terminal?.scrollToBottom?.(); tab.terminal?.refresh(0, Math.max(0, tab.terminal.rows - 1)); updateScrollBottomButton(); } });
+      });
+      // Legacy VT200/X10 mouse reporting (DEFAULT encoding without ?1006h) emits
+      // raw single-byte sequences via onBinary instead of onData. Forward them
+      // without UTF-8 re-encoding so high-column bytes (> 0x7f) stay intact.
+      tab.terminal.onBinary?.((rawBinary) => {
+        if (tab.restoring || !rawBinary) return;
+        if (tab.ws?.readyState === WebSocket.OPEN) tab.ws.send(JSON.stringify({ type:'input', data:encodeBinaryBase64(rawBinary) }));
       });
 
       // Scrolling the scrollback has to win against the live tail, otherwise the

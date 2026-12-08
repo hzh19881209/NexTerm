@@ -1339,3 +1339,72 @@ test('background/hidden tabs pause streaming output and resync in one snapshot o
   assert.equal(tab.restoring, false);
   if (tab.resyncGuardTimer) clearTimeout(tab.resyncGuardTimer);
 });
+
+test('snapshot preserves SGR / SGR_PIXELS mouse encoding and cursor visibility across RIS restore', async (t) => {
+  // 1) Codex typical startup: alternate screen + any mouse + SGR encoding + hidden cursor
+  const source = screen(t, 120, 35);
+  const destination = terminal(t, 120, 35);
+  feed(source, '\x1b[?2004h\x1b[?1004h\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1006h\x1b[?25l\x1b[2;6HOpenAI Codex');
+  const frame = await snapshot(source);
+  const raw = Buffer.from(frame.data, 'base64').toString('utf8');
+  assert.ok(raw.includes('\x1b[?1003h'), 'snapshot must keep ANY mouse tracking protocol');
+  assert.ok(raw.includes('\x1b[?1006h'), 'snapshot must keep SGR mouse encoding (?1006h)');
+  assert.ok(raw.includes('\x1b[?25l'), 'snapshot must keep hidden cursor state (?25l)');
+
+  await restore(destination, frame);
+  assert.equal(destination.buffer.active.type, 'alternate');
+  assert.equal(destination.modes.mouseTrackingMode, 'any');
+  assert.equal(destination._core.coreMouseService.activeProtocol, 'ANY');
+  assert.equal(destination._core.coreMouseService.activeEncoding, 'SGR');
+  assert.equal(destination._core.coreService.isCursorHidden, true);
+
+  // Verify mouse events after restore emit SGR sequences via onData (not DEFAULT/onBinary)
+  const dataEvents = [];
+  const binaryEvents = [];
+  destination.onData((d) => dataEvents.push(d));
+  destination.onBinary((b) => binaryEvents.push(b));
+  destination._core.coreMouseService.triggerMouseEvent({ col: 5, row: 1, x: 50, y: 20, button: 0, action: 1, ctrl: false, alt: false, shift: false });
+  assert.deepEqual(dataEvents, ['\x1b[<0;6;2M']);
+  assert.deepEqual(binaryEvents, []);
+
+  // 2) SGR_PIXELS (?1016h) and visible cursor (?25h)
+  const sourcePixels = screen(t, 120, 35);
+  const destPixels = terminal(t, 120, 35);
+  feed(sourcePixels, '\x1b[?1049h\x1b[?1002h\x1b[?1016h\x1b[?25hhello');
+  await restore(destPixels, await snapshot(sourcePixels));
+  assert.equal(destPixels._core.coreMouseService.activeProtocol, 'DRAG');
+  assert.equal(destPixels._core.coreMouseService.activeEncoding, 'SGR_PIXELS');
+  assert.equal(destPixels._core.coreService.isCursorHidden, false);
+
+  // 3) Disabling SGR (?1006l) reverts encoding to DEFAULT
+  feed(source, '\x1b[?1006l\x1b[?25h');
+  const frameDefault = await snapshot(source);
+  const destDefault = terminal(t, 120, 35);
+  await restore(destDefault, frameDefault);
+  assert.equal(destDefault._core.coreMouseService.activeEncoding, 'DEFAULT');
+  assert.equal(destDefault._core.coreService.isCursorHidden, false);
+});
+
+test('frontend forwards onBinary raw mouse bytes, enables macOptionClickForcesSelection, and preserves scroll on mouse reports', () => {
+  const appSourceText = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  assert.match(appSourceText, /macOptionClickForcesSelection:\s*true/, 'Terminal must enable macOptionClickForcesSelection for macOS force-select');
+  assert.match(appSourceText, /tab\.terminal\.onBinary\?\.\(/, 'frontend must register tab.terminal.onBinary for legacy mouse reporting');
+
+  const helperSlice = appSourceText.slice(
+    appSourceText.indexOf('  function encodeBinaryBase64('),
+    appSourceText.indexOf('  function armResyncGuard(')
+  );
+  const ctx = vm.createContext({ btoa });
+  vm.runInContext(helperSlice, ctx);
+
+  // High-column (>95) VT200 mouse byte (col=110 -> byte 142 = 0x8e) must stay a single raw byte, not UTF-8 0xc2 0x8e
+  const rawVt200 = '\x1b[M' + String.fromCharCode(32, 142, 34);
+  const decoded = Buffer.from(ctx.encodeBinaryBase64(rawVt200), 'base64');
+  assert.deepEqual([...decoded], [0x1b, 0x5b, 0x4d, 32, 142, 34]);
+
+  assert.equal(ctx.isMouseReportInput('\x1b[<0;6;2M'), true);
+  assert.equal(ctx.isMouseReportInput('\x1b[<35;110;20M'), true);
+  assert.equal(ctx.isMouseReportInput('\x1b[<0;24;2m'), true);
+  assert.equal(ctx.isMouseReportInput('a'), false);
+  assert.equal(ctx.isMouseReportInput('\x1b[A'), false);
+});
