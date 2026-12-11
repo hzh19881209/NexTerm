@@ -49,8 +49,23 @@ const VNC_ALLOWED_PORTS = String(process.env.VNC_ALLOWED_PORTS || '5900-5999').t
 const VNC_HANDSHAKE_TIMEOUT_MS = Math.max(2_000, Number(process.env.VNC_HANDSHAKE_TIMEOUT_MS || 5_000));
 const APPROVAL_BLOCK_PRIVATE = process.env.APPROVAL_BLOCK_PRIVATE === '1' || process.env.APPROVAL_BLOCK_PRIVATE === 'true';
 const APPROVAL_ALLOWED_HOSTS = String(process.env.APPROVAL_ALLOWED_HOSTS || '').split(',').map((item) => item.trim().toLowerCase()).filter(Boolean);
+function parseByteLimit(raw, fallback) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) return fallback;
+  if (value === 0) return 0;
+  return Math.max(1024 * 1024, Math.floor(value));
+}
+function formatByteLimit(bytes) {
+  if (bytes >= 1024 * 1024 * 1024) {
+    const gb = bytes / (1024 * 1024 * 1024);
+    return `${Number.isInteger(gb) ? gb : gb.toFixed(1)} GB`;
+  }
+  return `${Math.round(bytes / (1024 * 1024))} MB`;
+}
 const SFTP_UPLOAD_MAX_BYTES = Math.max(1024 * 1024, Number(process.env.SFTP_UPLOAD_MAX_BYTES || 100 * 1024 * 1024));
-const SFTP_DOWNLOAD_MAX_BYTES = Math.max(1024 * 1024, Number(process.env.SFTP_DOWNLOAD_MAX_BYTES || 200 * 1024 * 1024));
+// Default SFTP download ceiling is 100 GB; set SFTP_DOWNLOAD_MAX_BYTES=0 to disable the cap.
+const SFTP_DOWNLOAD_MAX_BYTES = parseByteLimit(process.env.SFTP_DOWNLOAD_MAX_BYTES, 100 * 1024 * 1024 * 1024);
 const MAX_SSH_SESSIONS_PER_USER = Math.max(1, Number(process.env.MAX_SSH_SESSIONS_PER_USER || 20));
 const MAX_VNC_SESSIONS_PER_USER = Math.max(1, Number(process.env.MAX_VNC_SESSIONS_PER_USER || 6));
 const MAX_TOTAL_SESSIONS = Math.max(4, Number(process.env.MAX_TOTAL_SESSIONS || 60));
@@ -1859,7 +1874,8 @@ function withSftp(server, action) {
           if (typeof value !== 'function') return value;
           if (prop === 'list') return (p, opts) => value.call(target, wrap(p), opts);
           if (prop === 'stat') return (p) => value.call(target, wrap(p));
-          if (prop === 'get') return (p, dest) => value.call(target, wrap(p), dest);
+          if (prop === 'get') return (p, dest, opts) => value.call(target, wrap(p), dest, opts);
+          if (prop === 'createReadStream') return (p, opts) => value.call(target, wrap(p), opts);
           if (prop === 'put') return (src, p, opts) => value.call(target, src, wrap(p), opts);
           if (prop === 'fastPut') return (src, p, opts) => value.call(target, src, wrap(p), opts);
           if (prop === 'mkdir') return (p, recursive) => value.call(target, wrap(p), recursive);
@@ -1995,12 +2011,40 @@ app.post('/api/servers/:id/paste-image', auth, csrf, passwordChanged, pasteImage
     res.status(502).json({ error: `图片上传到远端失败：${error.message || 'SFTP 不可用'}` });
   }
 });
+function contentDispositionAttachment(filename) {
+  const safeName = String(filename || 'download').replace(/[\r\n]/g, '_');
+  const asciiFallback = safeName.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+  const encoded = encodeURIComponent(safeName).replace(/['()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${asciiFallback || 'download'}"; filename*=UTF-8''${encoded}`;
+}
+function parseRangeHeader(rangeHeader, totalSize) {
+  if (!rangeHeader || typeof rangeHeader !== 'string') return { kind: 'none' };
+  const match = rangeHeader.trim().match(/^bytes=(\d*)-(\d*)$/);
+  if (!match) return { kind: 'none' };
+  const [, startStr, endStr] = match;
+  if (startStr === '' && endStr === '') return { kind: 'invalid' };
+  if (!Number.isFinite(totalSize) || totalSize <= 0) return { kind: 'invalid' };
+  if (startStr === '') {
+    const suffix = Number(endStr);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return { kind: 'invalid' };
+    return { kind: 'partial', start: Math.max(0, totalSize - suffix), end: totalSize - 1 };
+  }
+  const start = Number(startStr);
+  if (!Number.isSafeInteger(start) || start < 0 || start >= totalSize) return { kind: 'invalid' };
+  if (endStr === '') return { kind: 'partial', start, end: totalSize - 1 };
+  const rawEnd = Number(endStr);
+  if (!Number.isSafeInteger(rawEnd) || rawEnd < start) return { kind: 'invalid' };
+  return { kind: 'partial', start, end: Math.min(rawEnd, totalSize - 1) };
+}
 app.get('/api/servers/:id/files/download', auth, passwordChanged, async (req, res) => {
+  req.setTimeout(0);
+  res.setTimeout(0);
   const server = serverOr404(req, res); if (!server) return;
   try {
     const remote = sftpPath(req.query.path);
     if (windowsSftpEnabled(server)) windowsSftpResolve(server, remote);
     const filename = path.posix.basename(remote);
+    const checkOnly = req.query.check === '1';
     await withSftp(server, async (sftp) => {
       const stat = await sftp.stat(remote);
       if (stat.isDirectory) throw new Error('不支持直接下载目录');
@@ -2008,17 +2052,103 @@ app.get('/api/servers/:id/files/download', auth, passwordChanged, async (req, re
         throw new Error('仅支持下载常规文件');
       }
       const size = Number(stat.size || 0);
-      if (size > SFTP_DOWNLOAD_MAX_BYTES) {
-        throw new Error(`文件超过下载大小限制（最大 ${Math.round(SFTP_DOWNLOAD_MAX_BYTES / (1024 * 1024))} MB）`);
+      if (SFTP_DOWNLOAD_MAX_BYTES > 0 && size > SFTP_DOWNLOAD_MAX_BYTES) {
+        throw new Error(`文件超过下载大小限制（最大 ${formatByteLimit(SFTP_DOWNLOAD_MAX_BYTES)}）`);
       }
-      res.setHeader('Content-Type', 'application/octet-stream');
-      res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
-      if (Number.isFinite(size) && size >= 0) res.setHeader('Content-Length', String(size));
-      await sftp.get(remote, res);
+      if (checkOnly) {
+        res.json({ ok: true, filename, size, maxBytes: SFTP_DOWNLOAD_MAX_BYTES });
+        return;
+      }
+      const range = parseRangeHeader(req.headers.range, size);
+      if (range.kind === 'invalid') {
+        res.status(416);
+        res.setHeader('Content-Range', `bytes */${size}`);
+        res.end();
+        return;
+      }
+      const setDownloadHeaders = (contentLength, contentRange) => {
+        res.setHeader('Content-Type', 'application/octet-stream');
+        res.setHeader('Content-Disposition', contentDispositionAttachment(filename));
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.setHeader('Cache-Control', 'no-store');
+        if (contentRange) res.setHeader('Content-Range', contentRange);
+        if (Number.isFinite(contentLength) && contentLength >= 0) res.setHeader('Content-Length', String(contentLength));
+      };
+      if (size === 0) {
+        setDownloadHeaders(0, null);
+        res.end();
+        return;
+      }
+      const isPartial = range.kind === 'partial';
+      const streamOptions = { autoClose: true, highWaterMark: 64 * 1024 };
+      if (isPartial) {
+        streamOptions.start = range.start;
+        streamOptions.end = range.end;
+      }
+      const readStream = sftp.createReadStream(remote, streamOptions);
+      const sshClient = sftp.client;
+      await new Promise((resolve, reject) => {
+        let settled = false;
+        let readStreamEnded = false;
+        const cleanup = () => {
+          res.off('close', onResClose);
+          res.off('finish', onResFinish);
+          res.off('error', onResError);
+          readStream.off('open', onOpen);
+          readStream.off('end', onReadEnd);
+          readStream.off('error', onReadError);
+          if (sshClient) {
+            sshClient.off('close', onSshClose);
+            sshClient.off('end', onSshClose);
+          }
+        };
+        const finish = (err) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          readStream.on('error', () => {});
+          if (!readStream.destroyed) {
+            try { readStream.destroy(); } catch { /* ignore */ }
+          }
+          if (err) reject(err);
+          else resolve();
+        };
+        const onOpen = () => {
+          if (settled) return;
+          if (res.destroyed || req.destroyed) { finish(); return; }
+          if (isPartial) {
+            res.status(206);
+            setDownloadHeaders(range.end - range.start + 1, `bytes ${range.start}-${range.end}/${size}`);
+          } else {
+            setDownloadHeaders(size, null);
+          }
+          readStream.pipe(res);
+        };
+        const onReadEnd = () => { readStreamEnded = true; };
+        const onReadError = (err) => finish(err);
+        const onResFinish = () => finish();
+        const onResClose = () => finish();
+        const onResError = (err) => finish(err);
+        const onSshClose = () => {
+          if (!readStreamEnded && !res.writableEnded) finish(new Error('远程 SFTP 连接已断开'));
+          else finish();
+        };
+        readStream.once('open', onOpen);
+        readStream.once('end', onReadEnd);
+        readStream.once('error', onReadError);
+        res.once('finish', onResFinish);
+        res.once('close', onResClose);
+        res.once('error', onResError);
+        if (sshClient) {
+          sshClient.once('close', onSshClose);
+          sshClient.once('end', onSshClose);
+        }
+      });
     });
   } catch (error) {
     if (!res.headersSent) res.status(400).json({ error: error.message || '下载失败' });
-    else try { res.end(); } catch { /* stream already ended */ }
+    else if (!res.writableEnded) try { res.destroy(); } catch { /* stream already destroyed */ }
   }
 });
 

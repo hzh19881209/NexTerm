@@ -2989,7 +2989,34 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
     const body = SFTP_FILE_ICONS[presentation.icon] || SFTP_FILE_ICONS.file; const badge = presentation.hidden ? SFTP_HIDDEN_BADGE : '';
     return `<span class="sftp-file-icon" aria-hidden="true"><svg viewBox="0 0 24 24">${body}${badge}</svg></span>`;
   }
-  async function downloadFile(tab, remotePath, filename) { try { const response = await fetch(`/api/servers/${tab.serverId}/files/download?path=${encodeURIComponent(remotePath)}`, { credentials:'same-origin' }); if (!response.ok) { let body={}; try { body=await response.json(); } catch { /* empty */ } if (response.status === 401) clearClientSession(); throw new Error(body.error || '下载失败'); } const blob = await response.blob(); const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = filename; document.body.appendChild(anchor); anchor.click(); anchor.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); } catch (error) { notify(error.message, 'error'); } }
+  async function downloadFile(tab, remotePath, filename, triggerButton) {
+    if (triggerButton) triggerButton.disabled = true;
+    const downloadUrl = `/api/servers/${tab.serverId}/files/download?path=${encodeURIComponent(remotePath)}`;
+    try {
+      // Preflight checks auth, file stat and size limit so errors surface as a
+      // toast, then let the browser stream the actual file straight to disk
+      // instead of buffering multi-GB blobs in tab memory.
+      const response = await fetch(`${downloadUrl}&check=1`, { credentials:'same-origin' });
+      if (!response.ok) {
+        let body = {};
+        try { body = await response.json(); } catch { /* empty */ }
+        if (response.status === 401) clearClientSession();
+        throw new Error(body.error || '下载失败');
+      }
+      const anchor = document.createElement('a');
+      anchor.href = downloadUrl;
+      anchor.download = filename;
+      anchor.style.display = 'none';
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      notify(`开始下载 ${filename}`);
+    } catch (error) {
+      notify(error.message, 'error');
+    } finally {
+      if (triggerButton) triggerButton.disabled = false;
+    }
+  }
   async function loadFiles(tab, directory) {
     if (!tab.view) return;
     const panel = $('.sftp-panel', tab.view); const pathInput = $('.path-input', panel); const files = $('[data-files]', panel); const target = sftpPath(directory);
@@ -3001,11 +3028,11 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
         return `<div class="file-row file-kind-${presentation.kind}${presentation.hidden ? ' is-hidden' : ''}"><span class="file-name${dir ? ' is-directory' : ''}" data-file="${name}" data-dir="${dir}" title="${dir ? '打开目录：' : ''}${name}">${sftpFileIcon(presentation)}<span class="file-name-label">${name}</span></span><span class="file-meta">${size}</span><span class="file-meta">${new Date(item.modifyTime || Date.now()).toLocaleString()}</span><span class="file-actions">${!dir ? `<button data-download="${name}" title="下载 ${name}" aria-label="下载 ${name}">↓</button>` : ''}<button data-delete="${name}" title="删除 ${name}" aria-label="删除 ${name}">×</button></span></div>`;
       }).join('') || '<div class="empty">目录为空</div>';
       files.querySelectorAll('[data-file]').forEach((node) => node.onclick = () => node.dataset.dir === 'true' && loadFiles(tab, sftpPath(`${target}/${node.dataset.file}`)));
-      files.querySelectorAll('[data-download]').forEach((node) => node.onclick = () => downloadFile(tab, sftpPath(`${target}/${node.dataset.download}`), node.dataset.download));
+      files.querySelectorAll('[data-download]').forEach((node) => node.onclick = () => downloadFile(tab, sftpPath(`${target}/${node.dataset.download}`), node.dataset.download, node));
       files.querySelectorAll('[data-delete]').forEach((node) => node.onclick = async () => { if (!confirm(`删除 ${node.dataset.delete}？`)) return; try { await api(`/api/servers/${tab.serverId}/files?path=${encodeURIComponent(sftpPath(`${target}/${node.dataset.delete}`))}`, { method:'DELETE' }); loadFiles(tab, target); } catch (e) { notify(e.message, 'error'); } });
     } catch (e) { files.innerHTML = `<div class="empty danger">${escapeHtml(e.message)}</div>`; }
   }
-  function formatSize(size) { if (!size) return '0 B'; const units=['B','KB','MB','GB']; let n=size, i=0; while(n>=1024&&i<units.length-1){n/=1024;i++;} return `${n.toFixed(i?1:0)} ${units[i]}`; }
+  function formatSize(size) { if (!size) return '0 B'; const units=['B','KB','MB','GB','TB']; let n=size, i=0; while(n>=1024&&i<units.length-1){n/=1024;i++;} return `${n.toFixed(i?1:0)} ${units[i]}`; }
   function renderUserHeader() { const name = $('#user-name'); const avatar = $('#user-menu-btn'); if (name) name.textContent = state.user?.username || ''; if (avatar) avatar.innerHTML = avatarMarkup(); applyUserPreferences(); }
   async function openAboutModal() {
     let version = '未知';

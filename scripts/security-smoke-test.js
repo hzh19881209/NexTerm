@@ -21,10 +21,10 @@ function hashPassword(value, salt = crypto.randomBytes(16).toString('hex')) { re
 function base32Decode(value) { const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; let bits=0,current=0; const bytes=[]; for(const char of String(value).toUpperCase().replace(/=+$/,'')){const index=alphabet.indexOf(char); if(index<0)continue; current=(current<<5)|index; bits+=5; if(bits>=8){bytes.push((current>>>(bits-8))&255);bits-=8;}} return Buffer.from(bytes); }
 function totpCode(secret, stepOffset = 0) { const counter=Math.floor(Date.now()/1000/30) + stepOffset; const buffer=Buffer.alloc(8); buffer.writeBigUInt64BE(BigInt(counter)); const digest=crypto.createHmac('sha1',base32Decode(secret)).update(buffer).digest(); const offset=digest[digest.length-1]&15; return String(((digest.readUInt32BE(offset)&0x7fffffff)%1_000_000)).padStart(6,'0'); }
 function assert(condition, message) { if (!condition) throw new Error(message); }
-function request(urlPath, { method='GET', body, cookie, csrf } = {}) {
+function request(urlPath, { method='GET', body, cookie, csrf, headers:extraHeaders } = {}) {
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
-    const headers = { ...(payload ? { 'Content-Type':'application/json', 'Content-Length':payload.length } : {}), ...(cookie ? { Cookie:cookie } : {}), ...(csrf ? { 'X-CSRF-Token':csrf } : {}) };
+    const headers = { ...(payload ? { 'Content-Type':'application/json', 'Content-Length':payload.length } : {}), ...(cookie ? { Cookie:cookie } : {}), ...(csrf ? { 'X-CSRF-Token':csrf } : {}), ...(extraHeaders || {}) };
     const req = https.request({ hostname:'127.0.0.1', port, path:urlPath, method, headers, rejectUnauthorized:false }, (res) => {
       const chunks = []; res.on('data', (chunk) => chunks.push(chunk)); res.on('end', () => { const text = Buffer.concat(chunks).toString('utf8'); let json=null; try { json=JSON.parse(text); } catch { /* empty */ } resolve({ status:res.statusCode, headers:res.headers, json, text }); });
     });
@@ -201,6 +201,97 @@ async function checkTerminalResize(cookie, csrf) {
     await new Promise((resolve) => sshServer.close(resolve));
   }
 }
+async function checkSftpDownload(cookie, csrf) {
+  const hostKey = crypto.generateKeyPairSync('rsa', { modulusLength:2048 }).privateKey.export({ type:'pkcs1', format:'pem' });
+  const clients = [];
+  const sampleData = Buffer.from('0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ');
+  const THIRTY_GB = 30 * 1024 * 1024 * 1024;
+  const OVER_LIMIT = 200 * 1024 * 1024 * 1024;
+  const files = new Map([
+    ['/sample.bin', { size: sampleData.length, data: sampleData }],
+    ['/empty.bin', { size: 0, data: Buffer.alloc(0) }],
+    ['/archive-30gb.tar', { size: THIRTY_GB, data: null }],
+    ['/too-huge.tar', { size: OVER_LIMIT, data: null }]
+  ]);
+  const sshServer = new SshServer({ hostKeys:[hostKey] }, (client) => {
+    clients.push(client); client.on('error', () => {});
+    client.on('authentication', (context) => context.accept());
+    client.on('ready', () => client.on('session', (accept) => {
+      const session = accept();
+      session.on('sftp', (acceptSftp) => {
+        const sftp = acceptSftp();
+        const handles = new Map();
+        let nextHandle = 1;
+        const replyStat = (reqid, filePath) => {
+          const entry = files.get(filePath);
+          if (!entry) return sftp.status(reqid, 2);
+          sftp.attrs(reqid, { mode:0o100644, uid:0, gid:0, size:entry.size, atime:0, mtime:0 });
+        };
+        sftp.on('STAT', replyStat);
+        sftp.on('LSTAT', replyStat);
+        sftp.on('REALPATH', (reqid, p) => sftp.name(reqid, [{ filename: p || '/', longname: p || '/', attrs: {} }]));
+        sftp.on('OPEN', (reqid, filePath) => {
+          const entry = files.get(filePath);
+          if (!entry || !entry.data) return sftp.status(reqid, 2);
+          const id = nextHandle++;
+          const handle = Buffer.alloc(4); handle.writeUInt32BE(id, 0);
+          handles.set(id, entry.data);
+          sftp.handle(reqid, handle);
+        });
+        sftp.on('READ', (reqid, handle, offset, length) => {
+          const data = handles.get(handle.readUInt32BE(0));
+          if (!data) return sftp.status(reqid, 4);
+          if (offset >= data.length) return sftp.status(reqid, 1);
+          sftp.data(reqid, data.subarray(offset, offset + length));
+        });
+        sftp.on('CLOSE', (reqid, handle) => {
+          handles.delete(handle.readUInt32BE(0));
+          sftp.status(reqid, 0);
+        });
+      });
+    }));
+  });
+  try {
+    await new Promise((resolve, reject) => { sshServer.once('error', reject); sshServer.listen(0, '127.0.0.1', resolve); });
+    const created = await request('/api/servers', { method:'POST', cookie, csrf, body:{ name:'sftp-download-test', host:'127.0.0.1', port:sshServer.address().port, username:'test', authType:'password', password:'test' } });
+    assert(created.status === 201, `SFTP download test server creation failed: ${created.text}`);
+    const serverId = created.json.id;
+
+    // 30 GB file must pass preflight under the raised 100 GB default limit
+    const check30gb = await request(`/api/servers/${serverId}/files/download?path=${encodeURIComponent('/archive-30gb.tar')}&check=1`, { cookie });
+    assert(check30gb.status === 200 && check30gb.json?.ok === true && check30gb.json?.size === THIRTY_GB, `30 GB SFTP download preflight failed: ${check30gb.text}`);
+
+    // File above the 100 GB default limit must be rejected with a clear GB message
+    const checkTooHuge = await request(`/api/servers/${serverId}/files/download?path=${encodeURIComponent('/too-huge.tar')}&check=1`, { cookie });
+    assert(checkTooHuge.status === 400 && String(checkTooHuge.json?.error || '').includes('100 GB'), `Over-limit SFTP file was not rejected cleanly: ${checkTooHuge.text}`);
+
+    // Full streaming download with anti-buffering & Range advertisement headers
+    const full = await request(`/api/servers/${serverId}/files/download?path=${encodeURIComponent('/sample.bin')}`, { cookie });
+    assert(full.status === 200 && full.text === sampleData.toString('utf8'), `Full SFTP download mismatch: status=${full.status}`);
+    assert(full.headers['accept-ranges'] === 'bytes', `Missing Accept-Ranges header: ${JSON.stringify(full.headers)}`);
+    assert(full.headers['x-accel-buffering'] === 'no', `Missing X-Accel-Buffering header: ${JSON.stringify(full.headers)}`);
+    assert(full.headers['content-length'] === String(sampleData.length), `Wrong Content-Length: ${full.headers['content-length']}`);
+
+    // Partial Range download (resume support for multi-GB transfers)
+    const partial = await request(`/api/servers/${serverId}/files/download?path=${encodeURIComponent('/sample.bin')}`, { cookie, headers:{ Range:'bytes=10-19' } });
+    assert(partial.status === 206 && partial.text === sampleData.subarray(10, 20).toString('utf8'), `Partial SFTP download failed: status=${partial.status} body=${partial.text}`);
+    assert(partial.headers['content-range'] === `bytes 10-19/${sampleData.length}`, `Unexpected Content-Range: ${partial.headers['content-range']}`);
+
+    // Unsatisfiable Range must return 416
+    const badRange = await request(`/api/servers/${serverId}/files/download?path=${encodeURIComponent('/sample.bin')}`, { cookie, headers:{ Range:'bytes=99999-' } });
+    assert(badRange.status === 416 && badRange.headers['content-range'] === `bytes */${sampleData.length}`, `Invalid Range did not return 416: status=${badRange.status}`);
+
+    // Zero-byte file downloads cleanly
+    const empty = await request(`/api/servers/${serverId}/files/download?path=${encodeURIComponent('/empty.bin')}`, { cookie });
+    assert(empty.status === 200 && empty.text === '' && empty.headers['content-length'] === '0', `Zero-byte SFTP download failed: status=${empty.status}`);
+
+    console.log('SFTP large-file limit, streaming and Range download checks passed');
+  } finally {
+    for (const client of clients) client.end();
+    await new Promise((resolve) => sshServer.close(resolve));
+  }
+}
+
 async function waitForServer() {
   for (let attempt=0; attempt<50; attempt += 1) { try { const result=await request('/api/health'); if (result.status===200) return; } catch { /* starting */ } await new Promise((resolve) => setTimeout(resolve, 100)); }
   throw new Error('NexTerm test server did not start');
@@ -326,6 +417,7 @@ async function main() {
   assert(await websocketResult('/ws', cookie), 'Authenticated same-origin WebSocket was rejected'); assert(!(await websocketResult('/ws?token=legacy', cookie)), 'WebSocket query token URL was accepted');
 
   await checkTerminalResize(cookie, login.json.csrfToken);
+  await checkSftpDownload(cookie, login.json.csrfToken);
   await checkVncBinaryBridge(cookie, login.json.csrfToken);
 
   // M4: malformed sessionId containing HTML characters must be rejected
