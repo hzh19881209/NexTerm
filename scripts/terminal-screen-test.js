@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const { test } = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -395,6 +396,114 @@ test('Google Antigravity CLI "Run this command?" 4-option prompt (Yes, run comma
   assert.equal(wrappedState.cli, 'antigravity');
   assert.equal(wrappedState.options.length, 4);
   assert.equal(approvalPrompt.planApprovalKeys(wrappedState, 'deny').keys, '\u001b[B\u001b[B\u001b[B\r');
+});
+
+function agyCommandPreview(commandLines) {
+  return [
+    '╭─ Shell command ──╮',
+    ...commandLines.map((line) => `│ ${line} │`),
+    '╰──────────────────╯',
+    'Run this command?',
+    '> 1. Yes, run command',
+    '  2. No, cancel'
+  ].join('\n');
+}
+
+test('AGY sends the whole visible long command and excludes an earlier folded preview', async (t) => {
+  const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+  const context = vm.createContext({ approvalPrompt, crypto, APPROVAL_SCREEN_CONTEXT_BYTES: 6_000 });
+  vm.runInContext([
+    serverSource.slice(serverSource.indexOf('function approvalSystemPrompt()'), serverSource.indexOf('function publicUser(')),
+    serverSource.slice(serverSource.indexOf('function screenTailText('), serverSource.indexOf('function approvalSend('))
+  ].join('\n'), context);
+  const source = screen(t, 100, 24);
+  const commandLines = [
+    "docker exec -i lt_app python - <<'PY'",
+    ...Array.from({ length: 64 }, (_, index) => `# query context ${index} ${'x'.repeat(182)}`),
+    'rows = connection.execute("SELECT id FROM items LIMIT 10").fetchall()',
+    'print(rows)',
+    'PY'
+  ];
+  const preview = `${agyCommandPreview(['older command', '... (+14 additional lines omitted)'])}\n${agyCommandPreview(commandLines)}`;
+  feed(source, preview.replaceAll('\n', '\r\n'));
+  await snapshot(source);
+  const state = context.sessionPromptState({ screen: source });
+  assert.equal(state.cli, 'antigravity');
+  assert.equal(state.previewIssue, '');
+  assert.match(state.block, /docker exec -i lt_app python/);
+  assert.match(state.block, /SELECT id FROM items LIMIT 10/);
+  assert.ok(!state.block.includes('older command'));
+  assert.ok(!state.block.includes('截断'));
+
+  const messages = context.buildApprovalMessages(context.approvalPromptText({ block: state.block }));
+  const sent = messages[1].content;
+  assert.ok(sent.includes(state.block));
+  assert.ok(sent.length > 12_000);
+  assert.match(sent, /<<<END_UNTRUSTED_TERMINAL_[\da-f]+>>>\n请只输出 JSON。$/);
+});
+
+test('AGY marks hidden, clipped or oversized command previews as incomplete', () => {
+  for (const marker of ['... (+14 additional lines omitted)', '(14 lines hidden)', '… 14 lines folded …']) {
+    const state = approvalPrompt.analyzeApprovalScreen(agyCommandPreview(['docker exec lt_app python -', marker]));
+    assert.equal(state.previewIssue, 'folded', marker);
+  }
+
+  const oversized = agyCommandPreview(['some command', 'x'.repeat(21_000)]);
+  const clipped = agyCommandPreview(['some command', 'last line']).split('\n').slice(1).join('\n');
+  for (const preview of [oversized, clipped]) {
+    const state = approvalPrompt.analyzeApprovalScreen(preview);
+    assert.equal(state.previewIssue, 'incomplete');
+    assert.equal(state.inputRequired, true);
+  }
+
+  const literal = agyCommandPreview([`printf '%s' '(14 lines hidden)'`]);
+  assert.equal(approvalPrompt.analyzeApprovalScreen(literal).previewIssue, '');
+  assert.equal(approvalPrompt.analyzeApprovalScreen(
+    agyCommandPreview(['- old line', '... (+14 additional lines omitted)', '+ new line'])
+      .replace('Run this command?', 'Accept this file edit?').replace('Yes, run command', 'Yes, accept this change')
+  ).previewIssue, '');
+});
+
+test('AGY approval sends a key only for the complete command the model reviewed', async () => {
+  const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+  const complete = approvalPrompt.analyzeApprovalScreen(agyCommandPreview(["docker exec lt_app python -c 'print(1)'"]));
+  const folded = approvalPrompt.analyzeApprovalScreen(agyCommandPreview(['docker exec lt_app python -', '(14 lines hidden)']));
+  let current = complete;
+  let replacement;
+  const calls = [];
+  const context = vm.createContext({
+    crypto, approvalPrompt, users: [{ id:'user' }], APPROVAL_STABLE_FRAMES: 1,
+    APPROVAL_CLI_LABELS: {}, APPROVAL_DECISION_TIMEOUT_MS: 100,
+    sessionPromptState: () => current,
+    resolveSessionApprovalModel: () => ({ name:'test', model:'test' }),
+    approvalDecisionRateLimit: () => ({ blocked:false }),
+    approvalScreenHash: () => 'screen',
+    isSameStuckApprovalPrompt: () => false,
+    approvalSend: () => {}, approvalMaskSecrets: String, findServer: () => null,
+    findHighRiskPrecedent: () => null, approvalPromptText: ({ block }) => block,
+    buildApprovalMessages: (prompt) => prompt, parseApprovalDecision: JSON.parse,
+    approvalChatJson: async (_model, prompt) => {
+      calls.push(prompt);
+      if (replacement) current = replacement;
+      return '{"choice":"approve_once","risk":"low"}';
+    },
+    recordApprovalDecision: () => {}, clearApprovalFailures: () => {}, auditEvent: () => {},
+    scheduleApprovalScan: () => calls.push('rescan'),
+    approvalWriteKeys: (_session, keys) => { calls.push(keys); return true; },
+    stopSessionApproval: (_session, reason) => calls.push(reason)
+  });
+  vm.runInContext(serverSource.slice(
+    serverSource.indexOf('async function evaluateSessionApproval('), serverSource.indexOf('function startSessionApproval(')
+  ), context);
+  const evaluate = () => context.evaluateSessionApproval({ ownerId:'user', approval:{ enabled:true } });
+
+  await evaluate();
+  assert.deepEqual(calls.splice(0), [complete.block, '\r', 'rescan']);
+  replacement = folded;
+  await evaluate();
+  assert.deepEqual(calls.splice(0), [complete.block, 'rescan']);
+  await evaluate();
+  assert.deepEqual(calls, ['agy_folded_preview']);
 });
 
 test('Google Antigravity CLI "Accept this file edit?" and diverse agy approval variants', () => {
