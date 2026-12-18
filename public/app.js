@@ -1446,6 +1446,8 @@
         setTabApprovalStatus(tab, '', 'info');
       }
       persistSessions(); updateApprovalIndicators();
+    } else if (action === 'previewing') {
+      setTabApprovalStatus(tab, '正在展开审批内容…', 'info');
     } else if (action === 'evaluating') {
       setTabApprovalStatus(tab, '正在让模型评估…', 'info');
     } else if (action === 'acted') {

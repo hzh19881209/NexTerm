@@ -516,6 +516,9 @@ test('AGY approval sends a key only for the complete command the model reviewed'
     stopSessionApproval: (_session, reason) => calls.push(reason)
   });
   vm.runInContext(serverSource.slice(
+    serverSource.indexOf('function resizeApprovalPreview('), serverSource.indexOf('function approvalSend(')
+  ), context);
+  vm.runInContext(serverSource.slice(
     serverSource.indexOf('async function evaluateSessionApproval('), serverSource.indexOf('function startSessionApproval(')
   ), context);
   const evaluate = () => context.evaluateSessionApproval({ ownerId:'user', approval:{ enabled:true } });
@@ -527,6 +530,136 @@ test('AGY approval sends a key only for the complete command the model reviewed'
   assert.deepEqual(calls.splice(0), [complete.block, 'rescan']);
   await evaluate();
   assert.deepEqual(calls, ['agy_folded_preview']);
+});
+
+function opencodeShellPreview(commandLines, fullscreen) {
+  return [
+    '┃ △ Permission required',
+    '┃   # Shell command',
+    '┃',
+    ...commandLines.map((line, index) => `┃   ${index ? '' : '$ '}${line}`),
+    '┃',
+    `┃   Allow once    Allow always    Reject    ctrl+f ${fullscreen ? 'minimize' : 'fullscreen'}    ⇆ select    enter confirm`
+  ].join('\n');
+}
+
+function codexShellPreview(commandLines) {
+  return [
+    '  Would you like to run the following command?',
+    '',
+    ...commandLines.map((line, index) => `  ${index ? '  ' : '$ '}${line}`),
+    '',
+    '› 1. Yes, proceed (y)',
+    '  2. Yes, and don\'t ask again for this command (p)',
+    '  3. No, and tell Codex what to do differently (esc)',
+    '  Press enter to confirm or esc to cancel'
+  ].join('\n');
+}
+
+test('folded approval is reviewed in full only after a verified redraw of the same request', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+  const commandLines = ['python - <<\'PY\'', 'print("full preview")', 'PY'];
+  const foldedLines = [commandLines[0], '⋯ (2 lines hidden)'];
+  const agyFolded = `${agyCommandPreview(foldedLines)}\n  Ctrl+G expand command`;
+  const agyExpanded = `${agyCommandPreview(commandLines).split('\nRun this command?')[0]}\nEsc to close`;
+  const cases = [
+    { folded: codexShellPreview([commandLines[0], '[… 58 lines]']), expanded: codexShellPreview(commandLines), open: null },
+    { folded: codexShellPreview(['[…]']).replace('  $ […]', '  [… 58 lines]'), expanded: codexShellPreview(commandLines), open: null },
+    { folded: opencodeShellPreview(foldedLines, false), expanded: opencodeShellPreview(commandLines, true), open: '\x06', minimize: '\x06' },
+    { folded: agyFolded, expanded: agyExpanded, open: '\x07', close: '\x1b' }
+  ];
+
+  for (const fixture of cases) {
+    for (const outcome of ['approve', 'timeout', 'changed', 'unsafe']) {
+      const sent = [];
+      const inputs = [];
+      const windows = [];
+      const stopped = [];
+      let current = fixture.folded;
+      const session = {
+        ownerId:'user', approval:{ enabled:true }, seq:1, cols:90, rows:25,
+        screen:{ resize: () => {} },
+        stream:{ setWindow: (rows) => windows.push(rows), write: (data) => inputs.push(String(data)) }
+      };
+      const context = vm.createContext({
+        crypto, Buffer, approvalPrompt, users: [{ id:'user' }], APPROVAL_STABLE_FRAMES: 1,
+        APPROVAL_PREVIEW_ROWS: 260, APPROVAL_PREVIEW_TIMEOUT_MS: 6000,
+        APPROVAL_CLI_LABELS: {}, APPROVAL_DECISION_TIMEOUT_MS: 100,
+        APPROVAL_HIGH_RISK_CONTEXT_BYTES: 20000, APPROVAL_HIGH_RISK_MAX: 20,
+        id: () => 'entry', now: () => '', writeJson: () => {}, usersFile: '',
+        setTimeout: () => undefined, clearTimeout: () => {},
+        sessionPromptState: () => approvalPrompt.analyzeApprovalScreen(current),
+        resolveSessionApprovalModel: () => ({ name:'test', model:'test' }),
+        approvalDecisionRateLimit: () => ({ blocked:false }),
+        approvalScreenHash: () => 'screen', approvalSend: () => {},
+        isSameStuckApprovalPrompt: () => false, approvalMaskSecrets: String, findServer: () => null,
+        findHighRiskPrecedent: () => null, approvalPromptText: ({ block }) => block,
+        buildApprovalMessages: (prompt) => prompt, parseApprovalDecision: JSON.parse,
+        approvalChatJson: async (_model, prompt) => {
+          sent.push(prompt);
+          if (outcome === 'changed') current = codexShellPreview(['git status']);
+          return '{"choice":"approve_once","risk":"low"}';
+        },
+        recordApprovalDecision: () => {}, clearApprovalFailures: () => {}, auditEvent: () => {},
+        scheduleApprovalScan: () => {}, approvalWriteKeys: (_session, keys) => { inputs.push(keys); return true; },
+        stopSessionApproval: (currentSession, reason) => {
+          context.finishApprovalPreview(currentSession);
+          stopped.push(reason);
+        }
+      });
+      vm.runInContext([
+        source.slice(source.indexOf('function resizeApprovalPreview('), source.indexOf('function approvalSend(')),
+        source.slice(source.indexOf('async function evaluateSessionApproval('), source.indexOf('function startSessionApproval('))
+      ].join('\n'), context);
+      const evaluate = () => context.evaluateSessionApproval(session);
+
+      await evaluate();
+      assert.deepEqual(windows, [260]);
+      assert.deepEqual(inputs, fixture.open ? [fixture.open] : []);
+      assert.deepEqual(sent, []);
+
+      if (outcome === 'timeout') {
+        if (fixture.close) {
+          current = fixture.expanded.replace('print("full preview")', '⋯ (1 line hidden)');
+          session.seq++;
+          await evaluate();
+          await evaluate();
+        }
+        session.approvalPreview.expiresAt = 0;
+        await evaluate();
+        assert.deepEqual(stopped, ['preview_incomplete']);
+        assert.deepEqual(sent, []);
+        assert.deepEqual(inputs, fixture.open ? [fixture.open] : []);
+      } else {
+        current = outcome === 'unsafe'
+          ? fixture.expanded.replace('print("full preview")', 'sudo systemctl restart docker.service')
+          : fixture.expanded;
+        session.seq++;
+        if (fixture.close) {
+          await evaluate();
+          await evaluate();
+          assert.deepEqual(inputs, [fixture.open, fixture.close]);
+          assert.deepEqual(sent, []);
+          current = fixture.folded;
+          session.seq++;
+        }
+        await evaluate();
+        assert.deepEqual(sent, []);
+        if (fixture.minimize) assert.equal(inputs.at(-1), fixture.minimize);
+        current = fixture.folded;
+        session.seq++;
+        await evaluate();
+        assert.equal(sent.length, outcome === 'unsafe' ? 0 : 1);
+        if (sent.length) {
+          assert.match(sent[0], /print\("full preview"\)/);
+          assert.doesNotMatch(sent[0], /58 lines|lines hidden/);
+        }
+        assert.equal(inputs.includes('\r'), outcome === 'approve');
+        assert.deepEqual(stopped, { changed: ['preview_changed'], unsafe: ['unsafe'] }[outcome] || []);
+      }
+      assert.deepEqual(windows, [260, 25]);
+    }
+  }
 });
 
 test('Google Antigravity CLI "Accept this file edit?" and diverse agy approval variants', () => {

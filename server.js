@@ -2317,7 +2317,7 @@ function scheduleBackpressureResync(session) {
   }, 250);
 }
 function sendSessionSnapshot(session, ws) {
-  if (!session || session.destroyed || !session.screen || !ws || session.ws !== ws) return;
+  if (!session || session.destroyed || session.approvalPreview?.capture || !session.screen || !ws || session.ws !== ws) return;
   const pending = Symbol('snapshot');
   session.snapshotPending = pending;
   session.missedOutputWhileHidden = false;
@@ -2325,6 +2325,7 @@ function sendSessionSnapshot(session, ws) {
   if (session.backpressureTimer) { clearTimeout(session.backpressureTimer); session.backpressureTimer = null; }
   session.screen.snapshot((snapshot) => {
     if (session.destroyed || session.ws !== ws || session.snapshotPending !== pending) return;
+    if (session.approvalPreview?.capture) { session.snapshotPending = null; return; }
     sendSocket(ws, { type:'snapshot', ...snapshot });
     session.snapshotPending = null;
   });
@@ -2342,7 +2343,9 @@ function rememberOutput(session, data) {
     session.pendingOutputBytes -= bytes.length;
     // Earlier writes are included in the pending snapshot. Writes queued after
     // its barrier are delivered live, after the snapshot, exactly once.
-    if (!session.snapshotPending) {
+    if (session.approvalPreview?.capture || session.approvalPreviewSync) {
+      session.missedOutputWhileHidden = true;
+    } else if (!session.snapshotPending) {
       if (session.clientHidden) {
         session.missedOutputWhileHidden = true;
         if (typeof scheduleHiddenStatusPush === 'function') scheduleHiddenStatusPush(session);
@@ -2393,6 +2396,8 @@ function rememberOutput(session, data) {
 // planning live in lib/approval-prompt.js (shared with the browser).
 const APPROVAL_SETTLE_MS = 450;
 const APPROVAL_STABLE_FRAMES = 2;
+const APPROVAL_PREVIEW_ROWS = 260;
+const APPROVAL_PREVIEW_TIMEOUT_MS = 6_000;
 const APPROVAL_MAX_ATTEMPTS = 3;
 const APPROVAL_SAME_PROMPT_MAX_KEYS = 2;
 const APPROVAL_SAME_PROMPT_WINDOW_MS = 15_000;
@@ -2419,6 +2424,7 @@ function clearApprovalActedState(session) {
   session.approvalLastActedScreenHash = '';
   session.approvalLastActedAt = 0;
   session.approvalSamePromptCount = 0;
+  session.approvalLastPreviewBlock = '';
 }
 
 function screenTailText(session, maxLines = 128) {
@@ -2443,8 +2449,86 @@ function approvalPromptBlock(text) {
   return approvalPrompt.approvalPromptBlock(text);
 }
 function sessionPromptState(session) {
-  const text = screenTailText(session);
+  const text = screenTailText(session, session.approvalPreview ? Math.max(session.rows, APPROVAL_PREVIEW_ROWS) : 128);
   return approvalPrompt.analyzeApprovalScreen(text);
+}
+function resizeApprovalPreview(session, rows) {
+  if (!session.screen || !session.stream?.setWindow) return false;
+  try {
+    session.screen.resize(session.cols, rows);
+    session.stream.setWindow(rows, session.cols, 0, 0);
+    return true;
+  } catch { return false; }
+}
+function syncApprovalPreview(session) {
+  if (session.ws) {
+    session.approvalPreviewSync = true;
+    setTimeout(() => {
+      session.approvalPreviewSync = false;
+      sendSessionSnapshot(session, session.ws);
+    }, APPROVAL_SETTLE_MS);
+  }
+}
+function finishApprovalPreview(session) {
+  const preview = session.approvalPreview;
+  if (!preview) return;
+  clearTimeout(preview.timer);
+  session.approvalPreview = null;
+  if (!preview.capture || session.destroyed) return;
+  if (!preview.restoring) resizeApprovalPreview(session, session.rows);
+  syncApprovalPreview(session);
+}
+function approvalPreviewMenu(state) {
+  return JSON.stringify(state.options.map((option) => [option.kind, option.label]));
+}
+function startApprovalPreview(session, state) {
+  if ((!state.commandHead && !state.previewHeaderFolded) || !session.stream?.setWindow || !session.screen) return false;
+  const preview = {
+    cli: state.cli,
+    commandHead: state.commandHead,
+    menu: approvalPreviewMenu(state),
+    originalBlock: state.block,
+    minimumCommandLines: state.minimumCommandLines,
+    seq: session.seq,
+    expiresAt: Date.now() + APPROVAL_PREVIEW_TIMEOUT_MS,
+    opened: Boolean(state.previewExpandKey),
+    capture: true,
+    reviewedBlock: ''
+  };
+  session.approvalPreview = preview;
+  if (!resizeApprovalPreview(session, Math.max(session.rows, APPROVAL_PREVIEW_ROWS))) {
+    finishApprovalPreview(session);
+    return false;
+  }
+  if (state.previewExpandKey) {
+    try { session.stream.write(Buffer.from(state.previewExpandKey)); }
+    catch { finishApprovalPreview(session); return false; }
+  }
+  preview.timer = setTimeout(() => {
+    if (session.approvalPreview === preview && !session.destroyed && !session.approvalResolving) {
+      stopSessionApproval(session, 'preview_incomplete');
+    }
+  }, APPROVAL_PREVIEW_TIMEOUT_MS);
+  approvalSend(session, { action:'previewing' });
+  return true;
+}
+function isSameApprovalPreview(preview, state) {
+  if (preview.cli !== state.cli || approvalPreviewMenu(state) !== preview.menu) return false;
+  if (!preview.commandHead) return Boolean(state.commandHead || state.previewHeaderFolded);
+  return Boolean(state.commandHead && state.commandHead.startsWith(preview.commandHead));
+}
+function restoreApprovalPreview(session, state) {
+  const preview = session.approvalPreview;
+  if (preview.cli === 'opencode' && preview.opened && state.previewExpanded) {
+    try { session.stream.write(Buffer.from('\x06')); }
+    catch { return false; }
+  }
+  preview.restoring = true;
+  preview.seq = session.seq;
+  preview.reviewedBlock ||= state.block;
+  if (resizeApprovalPreview(session, session.rows)) return true;
+  preview.restoring = false;
+  return false;
 }
 function approvalSend(session, message) { sendSession(session, { type:'approval', ...message }); }
 function approvalWriteKeys(session, keys, label) {
@@ -2464,6 +2548,8 @@ const APPROVAL_STOP_REASONS = {
   unknown: '模型无法判断该操作是否安全，已停止自动审批并交回人工处理。',
   agy_folded_preview: 'AGY 折叠了待执行命令，请在终端按 Ctrl+G 查看全文后手动确认。',
   agy_incomplete_preview: '未能读取完整的 AGY 命令预览，请在终端按 Ctrl+G 查看全文后手动确认。',
+  preview_incomplete: '展开后仍未能读取完整的审批内容，请在终端手动确认。',
+  preview_changed: '读取全文期间审批界面发生变化，请在终端手动确认。',
   model_error: '审批模型调用失败（网络/超时/返回内容无法解析），重试达到上限后已停止，已交回人工处理。',
   no_model: '未配置可用的审批模型，已停止自动审批。请先在「设置 → 自动审批模型」中配置。',
   rate_limited: '审批模型调用过于频繁，触发限流保护，已暂停并交回人工处理。',
@@ -2506,6 +2592,7 @@ function resolveSessionApprovalModel(session, explicitModelId = undefined) {
 }
 function stopSessionApproval(session, reason = 'stopped') {
   if (!session) return;
+  finishApprovalPreview(session);
   session.approvalGeneration = Number(session.approvalGeneration || 0) + 1;
   session.approval = { enabled:false, modelId: String(session.approval?.modelId || ''), rememberAll: Boolean(session.approval?.rememberAll) };
   session.approvalStopReason = reason;
@@ -2590,8 +2677,24 @@ function scheduleApprovalScan(session, delay = APPROVAL_SETTLE_MS) {
 async function evaluateSessionApproval(session) {
   if (!session || session.destroyed || !session.approval?.enabled) return;
   const approvalGeneration = Number(session.approvalGeneration || 0);
+  const preview = session.approvalPreview;
   const state = sessionPromptState(session);
   if (!state.inputRequired) {
+    if (preview && !session.approvalResolving) {
+      if (Date.now() >= preview.expiresAt) return stopSessionApproval(session, 'preview_incomplete');
+      if (preview.cli === 'antigravity' && preview.opened && !preview.reviewedBlock && session.seq !== preview.seq && !session.pendingOutputBytes) {
+        const expanded = approvalPrompt.agyExpandedApprovalBlock(state.screen, preview.commandHead, preview.minimumCommandLines, preview.originalBlock);
+        if (expanded && expanded === preview.detailCandidate) {
+          try { session.stream.write(Buffer.from('\x1b')); }
+          catch { return stopSessionApproval(session, 'write_failed'); }
+          preview.reviewedBlock = expanded;
+          preview.seq = session.seq;
+        } else {
+          preview.detailCandidate = expanded;
+        }
+      }
+      return scheduleApprovalScan(session);
+    }
     session.approvalFrames = 0; session.approvalLastScreen = ''; session.approvalPending = null;
     clearApprovalActedState(session);
     return;
@@ -2605,6 +2708,25 @@ async function evaluateSessionApproval(session) {
   else { session.approvalFrames = 1; session.approvalLastScreen = frameSignature; }
   if (session.approvalFrames < APPROVAL_STABLE_FRAMES) return scheduleApprovalScan(session, APPROVAL_SETTLE_MS);
   if (session.approvalResolving) return scheduleApprovalScan(session, 1200);
+  if (preview) {
+    if (!isSameApprovalPreview(preview, state)) return stopSessionApproval(session, 'preview_changed');
+    const awaitingRedraw = session.seq === preview.seq || session.pendingOutputBytes > 0;
+    const awaitingFullscreen = !preview.restoring && preview.cli === 'opencode' && preview.opened && !state.previewExpanded;
+    if (preview.capture && (awaitingRedraw || awaitingFullscreen || (state.previewIssue && !preview.reviewedBlock))) {
+      if (Date.now() < preview.expiresAt) return scheduleApprovalScan(session);
+      return stopSessionApproval(session, 'preview_incomplete');
+    }
+    if (preview.capture && !preview.restoring) {
+      if (preview.reviewedBlock && state.block !== preview.originalBlock) return stopSessionApproval(session, 'preview_changed');
+      if (!restoreApprovalPreview(session, state)) return stopSessionApproval(session, 'write_failed');
+      return scheduleApprovalScan(session);
+    }
+    if (state.block !== preview.originalBlock) return stopSessionApproval(session, 'preview_changed');
+    if (preview.capture) {
+      preview.capture = false;
+      syncApprovalPreview(session);
+    }
+  }
 
   const account = users.find((item) => item.id === session.ownerId);
   if (!account) return stopSessionApproval(session, 'account_missing');
@@ -2621,6 +2743,10 @@ async function evaluateSessionApproval(session) {
 
   const promptKey = crypto.createHash('sha256').update(state.block || screen).digest('hex').slice(0, 16);
   const screenHash = approvalScreenHash(screen);
+  if (state.previewIssue && session.approvalLastPreviewBlock === state.block &&
+      Date.now() - session.approvalLastActedAt <= APPROVAL_SAME_PROMPT_WINDOW_MS) {
+    return stopSessionApproval(session, 'key_no_effect');
+  }
   // Protect against sending keys into a stuck screen indefinitely: only treat
   // it as a stuck loop when the exact same prompt AND screen content stay
   // unchanged within a short window after the last auto-key press. Otherwise
@@ -2637,7 +2763,8 @@ async function evaluateSessionApproval(session) {
 
   // Deterministic code-level guard: never let an LLM or prompt injection
   // auto-approve high-risk commands (pipe-to-shell, shared runtime changes, etc.).
-  const hardBlocked = approvalPrompt.detectHardBlockedApproval(state.block || screen);
+  const reviewedBlock = preview?.reviewedBlock || state.block;
+  const hardBlocked = approvalPrompt.detectHardBlockedApproval(reviewedBlock || screen);
   if (hardBlocked.blocked) {
     const entry = { id: id(), time: now(), sessionId: session.tabId || '', sessionName: session.tabName || '', block: approvalMaskSecrets(String(state.block || '').replace(/\s+\n/g, '\n').trim()).slice(-APPROVAL_HIGH_RISK_CONTEXT_BYTES), screen: approvalMaskSecrets(String(screen || '').replace(/\s+\n/g, '\n').trim()).slice(-APPROVAL_HIGH_RISK_CONTEXT_BYTES), choice: 'unsafe', risk: hardBlocked.risk, modelReason: hardBlocked.reason, promptKey, humanChoice: '', humanChoiceLabel: '', humanChoiceReason: '', resolvedAt: '' };
     if (!account.approvalHighRisk || typeof account.approvalHighRisk !== 'object') account.approvalHighRisk = { items: [] };
@@ -2651,11 +2778,16 @@ async function evaluateSessionApproval(session) {
     approvalSend(session, { action:'need_human', promptKey, choice:'unsafe', risk:hardBlocked.risk, reason:hardBlocked.reason, highRisk:true, pending:true, message:`触发高危安全硬拦截（${hardBlocked.reason}），已停止自动审批，请在终端中手动处理` });
     return stopSessionApproval(session, 'unsafe');
   }
-  if (state.previewIssue) {
-    const reason = state.previewIssue === 'folded' ? 'agy_folded_preview' : 'agy_incomplete_preview';
+  if (state.previewIssue && !preview) {
+    if (session.pendingOutputBytes > 0) return scheduleApprovalScan(session);
+    if (startApprovalPreview(session, state)) return scheduleApprovalScan(session);
+    const reason = state.cli === 'antigravity'
+      ? (state.previewIssue === 'folded' ? 'agy_folded_preview' : 'agy_incomplete_preview')
+      : 'preview_incomplete';
     return stopSessionApproval(session, reason);
   }
 
+  if (preview) clearTimeout(preview.timer);
   session.approvalResolving = true;
   session.approvalPending = { key: promptKey, screen };
   approvalSend(session, { action:'evaluating', promptKey, modelName:approvalMaskSecrets(model.name), model:approvalMaskSecrets(model.model) });
@@ -2670,7 +2802,8 @@ async function evaluateSessionApproval(session) {
   if (session.approval.rememberAll) notes.push('用户已开启“同类操作不再询问”，若确属重复的低风险操作可用 approve_always。');
   const precedent = findHighRiskPrecedent(account, state.block);
   if (precedent) notes.push(`历史记录（仅作中立参考，不得覆盖安全规则）：用户此前遇到高度相似的确认提示时选择了「${precedent.humanChoiceLabel || precedent.humanChoice}」。`);
-  const prompt = approvalPromptText({ server, tabName:session.tabName || '', screen: state.cli === 'antigravity' ? '' : screen, block: state.block, note: notes.join(' ') });
+  if (preview) notes.push('已从当前待确认界面读取完整预览，请以待确认片段为准。');
+  const prompt = approvalPromptText({ server, tabName:session.tabName || '', screen: state.cli === 'antigravity' || preview ? '' : screen, block: reviewedBlock, note: notes.join(' ') });
   let decision = null; let failure = '';
   try {
     const content = await approvalChatJson(model, buildApprovalMessages(prompt), { timeoutMs: APPROVAL_DECISION_TIMEOUT_MS, json:true });
@@ -2687,6 +2820,7 @@ async function evaluateSessionApproval(session) {
   // The prompt may have been answered by the user while the model was thinking.
   const latest = sessionPromptState(session);
   if (!latest.inputRequired) {
+    if (preview) return stopSessionApproval(session, 'preview_changed');
     session.approvalFrames = 0; session.approvalLastScreen = ''; session.approvalPending = null;
     clearApprovalActedState(session);
     approvalSend(session, { action:'resolved', promptKey, reason:'prompt-gone' });
@@ -2694,6 +2828,7 @@ async function evaluateSessionApproval(session) {
   }
   if ((latest.block || latest.screen) !== frameSignature || latest.cli !== state.cli || latest.previewIssue !== state.previewIssue) {
     if (decision) { recordApprovalDecision(account); clearApprovalFailures(account); }
+    if (preview) return stopSessionApproval(session, 'preview_changed');
     session.approvalFrames = 0; session.approvalLastScreen = ''; session.approvalPending = null;
     return scheduleApprovalScan(session);
   }
@@ -2709,7 +2844,8 @@ async function evaluateSessionApproval(session) {
   recordApprovalDecision(account); clearApprovalFailures(account);
   session.approval.attempts = 0;
 
-  const latestHardBlocked = approvalPrompt.detectHardBlockedApproval(latest.block || latest.screen);
+  if (preview && session.pendingOutputBytes > 0) return scheduleApprovalScan(session);
+  const latestHardBlocked = approvalPrompt.detectHardBlockedApproval(reviewedBlock || latest.screen);
   if (latestHardBlocked.blocked && (decision.choice === 'approve_once' || decision.choice === 'approve_always')) {
     decision = { choice: 'unsafe', risk: latestHardBlocked.risk, reason: latestHardBlocked.reason };
   }
@@ -2745,6 +2881,8 @@ async function evaluateSessionApproval(session) {
       return stopSessionApproval(session, 'unknown');
     }
     if (!approvalWriteKeys(session, plan.keys, label)) return stopSessionApproval(session, 'write_failed');
+    if (preview) session.approvalLastPreviewBlock = preview.originalBlock;
+    finishApprovalPreview(session);
     const latestPromptKey = crypto.createHash('sha256').update(latest.block || latest.screen).digest('hex').slice(0, 16);
     const latestScreenHash = approvalScreenHash(latest.screen);
     const actedNow = Date.now();
@@ -2791,6 +2929,7 @@ function startSessionApproval(session, modelId) {
     return { model: publicApprovalModel(model) };
   }
   session.approvalGeneration = Number(session.approvalGeneration || 0) + 1;
+  finishApprovalPreview(session);
   session.approval = { enabled:true, modelId:nextStoredModelId, rememberAll:false, attempts:0 };
   session.approvalStopReason = '';
   if (session.approvalTimer) clearTimeout(session.approvalTimer);
@@ -2804,6 +2943,7 @@ function startSessionApproval(session, modelId) {
 function destroySshSession(session, reason = 'closed') {
   if (!session || session.destroyed) return;
   session.destroyed = true;
+  finishApprovalPreview(session);
   if (session.approvalTimer) { clearTimeout(session.approvalTimer); session.approvalTimer = null; }
   clearSessionStreamTimers(session);
   session.approvalResolving = false;
@@ -2833,6 +2973,7 @@ function resizeSshSession(session, cols, rows) {
   const nextCols = Number.isFinite(columnCount) && columnCount >= 2 ? Math.min(1000, Math.floor(columnCount)) : session.cols || 100;
   const nextRows = Number.isFinite(rowCount) && rowCount >= 1 ? Math.min(500, Math.floor(rowCount)) : session.rows || 30;
   const changed = session.cols !== nextCols || session.rows !== nextRows;
+  if (changed && session.approvalPreview) stopSessionApproval(session, 'preview_changed');
   // Retain resizes received while SSH is connecting, before a stream exists.
   session.cols = nextCols; session.rows = nextRows;
   if (changed) session.screen?.resize(nextCols, nextRows);
@@ -3226,7 +3367,10 @@ wss.on('connection', (ws, authContext) => {
       } else if (message.type === 'input') {
         if (typeof message.data !== 'string' || message.data.length > 512 * 1024) return send({ type: 'error', message: '输入数据无效' });
         const session = sshSessions.get(boundSessionId);
-        if (session?.ownerId === ownerId && session.ws === ws && session.stream) session.stream.write(Buffer.from(message.data, 'base64'));
+        if (session?.ownerId === ownerId && session.ws === ws && session.stream) {
+          if (session.approvalPreview) stopSessionApproval(session, 'preview_changed');
+          session.stream.write(Buffer.from(message.data, 'base64'));
+        }
         // While a high-risk prompt is waiting for the human, remember which
         // menu option was chosen so the history record can store the outcome.
         const watched = sshSessions.get(boundSessionId);
