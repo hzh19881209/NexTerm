@@ -556,6 +556,110 @@ function codexShellPreview(commandLines) {
   ].join('\n');
 }
 
+function codexFileEditPreview(details) {
+  return [
+    'Would you like to make the following edits?',
+    '',
+    ...details,
+    '',
+    '› 1. Yes, proceed (y)',
+    "  2. Yes, and don't ask again for these files (a)",
+    '  3. No, and tell Codex what to do differently (esc)'
+  ].join('\n');
+}
+
+const codexEditSummary = codexFileEditPreview([
+  'Description: command failed; retry without sandbox?',
+  'Destination: /data/newbackup/.env.example',
+  'Destination: /data/newbackup/.gitignore',
+  'Destination: /data/newbackup/config.py',
+  'Destination: /data/newbackup/services/encryption_config.py'
+]);
+
+test('Codex edit approval keeps the current card and its complete list of destinations', () => {
+  const oldCommand = codexShellPreview(['echo old command']);
+  for (const previous of ['', `${oldCommand}\n\n`]) {
+    for (const footer of ['', '\nPress enter to confirm or esc to cancel']) {
+      const state = approvalPrompt.analyzeApprovalScreen(`${previous}${codexEditSummary}${footer}`);
+      assert.equal(state.inputRequired, true);
+      assert.equal(state.cli, 'codex');
+      assert.equal(state.editDetails, 'summary');
+      assert.equal(state.block, `${codexEditSummary}${footer}`);
+      assert.deepEqual(state.options.map((option) => option.kind), ['approve_once', 'approve_always', 'deny']);
+    }
+  }
+  assert.equal(approvalPrompt.analyzeApprovalScreen(`${codexEditSummary}\n\n${oldCommand}`).editDetails, '');
+  const drawing = `${oldCommand}\n\n${codexEditSummary.split('› 1.')[0]}`;
+  assert.equal(approvalPrompt.analyzeApprovalScreen(drawing).inputRequired, false);
+});
+
+test('Codex file approval uses the current diff and refuses model approval of paths alone', async () => {
+  const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+  const editDiff = codexFileEditPreview([
+    '*** Update File: /data/newbackup/config.py',
+    '@@',
+    '-enabled = False',
+    '+enabled = True'
+  ]);
+  const reviewed = approvalPrompt.analyzeApprovalScreen(editDiff);
+  const summary = approvalPrompt.analyzeApprovalScreen(`${editDiff}\n\n${codexEditSummary}`);
+  assert.equal(reviewed.editDetails, 'diff');
+  assert.equal(summary.editDetails, 'summary');
+  assert.equal(approvalPrompt.analyzeApprovalScreen(codexFileEditPreview([
+    '--- config.py', '+++ config.py', '@@ -1 +1 @@', '-enabled = False', '+enabled = True'
+  ])).editDetails, 'diff');
+
+  let current;
+  let choice;
+  const prompts = [];
+  const messages = [];
+  const keys = [];
+  const stopped = [];
+  const context = vm.createContext({
+    crypto, approvalPrompt, users: [{ id:'user' }], APPROVAL_STABLE_FRAMES: 1,
+    APPROVAL_CLI_LABELS: { codex:'Codex CLI' }, APPROVAL_DECISION_TIMEOUT_MS: 100, APPROVAL_SCREEN_CONTEXT_BYTES: 6_000,
+    sessionPromptState: () => current, resolveSessionApprovalModel: () => ({ name:'test', model:'test' }),
+    approvalDecisionRateLimit: () => ({ blocked:false }), approvalScreenHash: () => 'screen',
+    isSameStuckApprovalPrompt: () => false, approvalMaskSecrets: String, findServer: () => null,
+    findHighRiskPrecedent: () => null, parseApprovalDecision: JSON.parse,
+    approvalChatJson: async (_model, input) => {
+      prompts.push(input[1].content);
+      return JSON.stringify({ choice, risk:'low', reason:'项目内配置编辑' });
+    },
+    recordApprovalDecision: () => {}, clearApprovalFailures: () => {}, auditEvent: () => {},
+    approvalSend: (_session, message) => messages.push(message), scheduleApprovalScan: () => {},
+    finishApprovalPreview: () => {}, approvalWriteKeys: (_session, key) => { keys.push(key); return true; },
+    stopSessionApproval: (_session, reason) => stopped.push(reason)
+  });
+  vm.runInContext([
+    serverSource.slice(serverSource.indexOf('function approvalSystemPrompt()'), serverSource.indexOf('function publicUser(')),
+    serverSource.slice(serverSource.indexOf('const APPROVAL_STOP_REASONS'), serverSource.indexOf('function findEnabledApprovalModel(')),
+    serverSource.slice(serverSource.indexOf('async function evaluateSessionApproval('), serverSource.indexOf('function startSessionApproval('))
+  ].join('\n'), context);
+  const evaluate = () => context.evaluateSessionApproval({ ownerId:'user', approval:{ enabled:true } });
+
+  current = summary;
+  for (const modelChoice of ['approve_once', 'approve_always', 'unknown']) {
+    choice = modelChoice;
+    await evaluate();
+    const prompt = prompts.at(-1);
+    assert.ok(prompt.includes(codexEditSummary));
+    assert.ok(!prompt.includes(editDiff));
+    assert.match(prompt, /未显示可核对的文件差异/);
+    assert.match(prompt, /<<<UNTRUSTED_TERMINAL_[\da-f]+>>>/);
+    assert.equal(messages.at(-1).choice, 'unknown');
+    assert.match(messages.at(-1).message, /未显示实际文件差异/);
+    assert.equal(stopped.at(-1), 'codex_edit_missing_diff');
+    assert.deepEqual(keys, []);
+  }
+
+  current = reviewed;
+  choice = 'approve_once';
+  await evaluate();
+  assert.ok(prompts.at(-1).includes(editDiff));
+  assert.deepEqual(keys, ['\r']);
+});
+
 test('folded approval is reviewed in full only after a verified redraw of the same request', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
   const commandLines = ['python - <<\'PY\'', 'print("full preview")', 'PY'];
