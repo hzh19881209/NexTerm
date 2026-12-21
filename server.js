@@ -1153,26 +1153,60 @@ function safeSshClient() {
 function sshErrorMessage(error) { const message = String(error?.message || 'SSH 连接失败'); return /host.*(denied|verif)|verification failed/i.test(message) ? 'SSH 主机指纹不匹配，连接已拒绝；请核对服务器指纹后再更新配置' : message; }
 const serverStatusCache = new Map();
 const serverStatusRequests = new Map();
-const SERVER_STATUS_COMMAND = "LC_ALL=C; printf '__NEXTERM_CPU_1__ '; head -n 1 /proc/stat; awk '/^MemTotal:/ { total=$2 } /^MemAvailable:/ { available=$2 } END { printf \"__NEXTERM_MEM__ %s %s\\n\", total, available }' /proc/meminfo; df -Pk / | awk 'NR == 2 { gsub(/%/, \"\", $5); printf \"__NEXTERM_DISK__ %s\\n\", $5 }'; sleep 0.25; printf '__NEXTERM_CPU_2__ '; head -n 1 /proc/stat";
+const SERVER_STATUS_COMMAND = `/bin/sh -c ${shellQuote(String.raw`
+export LC_ALL=C
+disk_path=/
+case "$(uname -s)" in
+  Darwin)
+    printf '__NEXTERM_DARWIN__\n'
+    /usr/bin/top -l 2 -n 0 -F || exit 1
+    if [ -d /System/Volumes/Data ]; then disk_path=/System/Volumes/Data; fi
+    ;;
+  *)
+    printf '__NEXTERM_CPU_1__ '; head -n 1 /proc/stat
+    awk '/^MemTotal:/ { total=$2 } /^MemAvailable:/ { available=$2 } END { printf "__NEXTERM_MEM__ %s %s\n", total, available }' /proc/meminfo
+    sleep 0.25
+    printf '__NEXTERM_CPU_2__ '; head -n 1 /proc/stat
+    ;;
+esac
+df -Pk "$disk_path" | awk 'NR == 2 { gsub(/%/, "", $5); printf "__NEXTERM_DISK__ %s\n", $5 }'
+`)}`;
 function serverStatusSignature(server) { return [server.host, server.port, server.username, server.authType, server.updatedAt].join('\u0000'); }
 function parseCpuLine(line) {
   const values = String(line || '').trim().split(/\s+/).slice(1, 9).map(Number);
   if (values.length < 4 || values.some((value) => !Number.isFinite(value))) return null;
   return { idle:(values[3] || 0) + (values[4] || 0), total:values.reduce((sum, value) => sum + value, 0) };
 }
-function parseServerStatusOutput(output) {
-  const cpu1 = parseCpuLine(String(output).match(/__NEXTERM_CPU_1__\s+(cpu[^\r\n]*)/)?.[1]);
-  const cpu2 = parseCpuLine(String(output).match(/__NEXTERM_CPU_2__\s+(cpu[^\r\n]*)/)?.[1]);
-  const memory = String(output).match(/__NEXTERM_MEM__\s+(\d+)\s+(\d+)/);
-  const disk = String(output).match(/__NEXTERM_DISK__\s+(\d+(?:\.\d+)?)/);
-  if (!cpu1 || !cpu2 || !memory || !disk) throw new Error('目标服务器未返回完整的资源信息');
+function parseLinuxServerStatus(output) {
+  const cpu1 = parseCpuLine(output.match(/__NEXTERM_CPU_1__\s+(cpu[^\r\n]*)/)?.[1]);
+  const cpu2 = parseCpuLine(output.match(/__NEXTERM_CPU_2__\s+(cpu[^\r\n]*)/)?.[1]);
+  const memory = output.match(/__NEXTERM_MEM__\s+(\d+)\s+(\d+)/);
+  if (!cpu1 || !cpu2 || !memory) return null;
   const totalDelta = cpu2.total - cpu1.total; const idleDelta = cpu2.idle - cpu1.idle;
   const memoryTotal = Number(memory[1]); const memoryAvailable = Number(memory[2]);
   if (totalDelta <= 0 || memoryTotal <= 0) throw new Error('目标服务器返回的资源信息无效');
+  return { cpu:((totalDelta - idleDelta) / totalDelta) * 100, memory:((memoryTotal - memoryAvailable) / memoryTotal) * 100 };
+}
+function parseMacServerStatus(output) {
+  const cpu = [...output.matchAll(/^CPU usage:[^\r\n]*, +(\d+(?:\.\d+)?)% idle\b/gm)].at(-1);
+  const memory = [...output.matchAll(/^PhysMem: +(\d+(?:\.\d+)?)([BKMGTPE]) used[^\r\n]*, +(\d+(?:\.\d+)?)([BKMGTPE]) unused\b/gm)].at(-1);
+  if (!cpu || !memory) return null;
+
+  const idle = Number(cpu[1]);
+  const memoryUsed = Number(memory[1]) * 1024 ** 'BKMGTPE'.indexOf(memory[2]);
+  const memoryUnused = Number(memory[3]) * 1024 ** 'BKMGTPE'.indexOf(memory[4]);
+  const memoryTotal = memoryUsed + memoryUnused;
+  if (idle > 100 || memoryTotal <= 0) throw new Error('目标服务器返回的资源信息无效');
+  return { cpu:100 - idle, memory:(memoryUsed / memoryTotal) * 100 };
+}
+function parseServerStatusOutput(output) {
+  const metrics = /^__NEXTERM_DARWIN__\r?$/m.test(output) ? parseMacServerStatus(output) : parseLinuxServerStatus(output);
+  const disk = output.match(/__NEXTERM_DISK__\s+(\d+(?:\.\d+)?)/);
+  if (!metrics || !disk) throw new Error('目标服务器未返回完整的资源信息');
   return {
     available:true,
-    cpu:percentage(((totalDelta - idleDelta) / totalDelta) * 100),
-    memory:percentage(((memoryTotal - memoryAvailable) / memoryTotal) * 100),
+    cpu:percentage(metrics.cpu),
+    memory:percentage(metrics.memory),
     disk:percentage(Number(disk[1])),
     updatedAt:now()
   };
