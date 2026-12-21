@@ -1520,19 +1520,9 @@
   }
   function refreshRunningIndicators() {
     syncTabWorkingIndicators();
-    let workingTabs = [];
-    let waitingTabs = [];
-    if (typeof latestCodexStatus === 'function') {
-      for (const item of state.tabs.values()) {
-        if (!item?.connected || !item?.terminal) continue;
-        const status = latestCodexStatus(item);
-        if (status.codexActive && !status.inputRequired) workingTabs.push(item);
-        else if (status.inputRequired) waitingTabs.push(item);
-      }
-    }
-    if (typeof renderRunningFavicon === 'function') renderRunningFavicon(workingTabs.length, waitingTabs.length);
-    const workingName = workingTabs.length === 1 ? ` ${workingTabs[0].name} 工作中` : workingTabs.length > 1 ? ` ${workingTabs.length} 个标签工作中` : '';
-    document.title = state.takenOverTabs.size ? '会话已接力 · NexTerm' : waitingTabs.length ? '⚡ 需要操作 · NexTerm' : workingTabs.length ? `⏳${workingName} · NexTerm` : 'NexTerm · Web SSH Workspace';
+    const { working, waiting } = currentRunningCounts();
+    renderRunningFavicon(working, waiting);
+    document.title = state.takenOverTabs.size ? '会话已接力 · NexTerm' : waiting ? '⚡ 需要操作 · NexTerm' : 'NexTerm · Web SSH Workspace';
   }
   function updateAttentionTitle() { refreshRunningIndicators(); }
   function clearTabAttention(tab) {
@@ -3764,20 +3754,26 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
   function paintRunningFavicon(workingCount, waitingCount, phase) {
     const size = 64;
     const cx = size / 2; const cy = size / 2; const r = 21;
-    const ring = '<circle cx="32" cy="32" r="21" fill="none" stroke="#243447" stroke-width="7"/>';
+    const ring = `<circle cx="32" cy="32" r="21" fill="${workingCount > 1 ? '#243447' : 'none'}" stroke="#243447" stroke-width="7"/>`;
     let arc = '';
+    let countBadge = '';
     if (workingCount > 0) {
-      const sweep = workingCount > 1 ? 216 : 132;
+      const sweep = 132;
       const step = (360 / 12) * phase;
       const start = (-90 + step) * Math.PI / 180;
       const end = (-90 + step + sweep) * Math.PI / 180;
       const x1 = cx + r * Math.cos(start); const y1 = cy + r * Math.sin(start);
       const x2 = cx + r * Math.cos(end); const y2 = cy + r * Math.sin(end);
-      arc = `<path d="M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${sweep > 180 ? 1 : 0} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}" fill="none" stroke="#66e3b4" stroke-width="7" stroke-linecap="round"/>`;
+      arc = `<path d="M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)}" fill="none" stroke="#66e3b4" stroke-width="7" stroke-linecap="round"/>`;
+      if (workingCount > 1) {
+        const label = String(workingCount);
+        const fontSize = Math.min(32, 52 / label.length);
+        countBadge = `<text x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="central" fill="#66e3b4" font-family="sans-serif" font-size="${fontSize}" font-weight="700">${label}</text>`;
+      }
     } else if (waitingCount > 0) {
       arc = '<circle cx="32" cy="32" r="10" fill="#ffd166"/>';
     }
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${ring}${arc}</svg>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${ring}${arc}${countBadge}</svg>`;
     const url = `data:image/svg+xml,${encodeURIComponent(svg)}`;
     let link = document.querySelector('link[data-running-favicon]');
     if (!link) { link = document.createElement('link'); link.rel = 'icon'; link.type = 'image/svg+xml'; link.dataset.runningFavicon = ''; document.head.appendChild(link); }
