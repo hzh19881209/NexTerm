@@ -1160,6 +1160,9 @@ case "$(uname -s)" in
   Darwin)
     printf '__NEXTERM_DARWIN__\n'
     /usr/bin/top -l 2 -n 0 -F || exit 1
+    memory_total=$(/usr/sbin/sysctl -n hw.memsize) || exit 1
+    printf '__NEXTERM_MAC_MEM_TOTAL__ %s\n' "$memory_total"
+    /usr/bin/vm_stat || exit 1
     if [ -d /System/Volumes/Data ]; then disk_path=/System/Volumes/Data; fi
     ;;
   *)
@@ -1189,14 +1192,19 @@ function parseLinuxServerStatus(output) {
 }
 function parseMacServerStatus(output) {
   const cpu = [...output.matchAll(/^CPU usage:[^\r\n]*, +(\d+(?:\.\d+)?)% idle\b/gm)].at(-1);
-  const memory = [...output.matchAll(/^PhysMem: +(\d+(?:\.\d+)?)([BKMGTPE]) used[^\r\n]*, +(\d+(?:\.\d+)?)([BKMGTPE]) unused\b/gm)].at(-1);
-  if (!cpu || !memory) return null;
+  const memoryTotal = Number(output.match(/^__NEXTERM_MAC_MEM_TOTAL__ (\d+)\r?$/m)?.[1]);
+  const pageSize = Number(output.match(/^Mach Virtual Memory Statistics: \(page size of (\d+) bytes\)\r?$/m)?.[1]);
+  const pages = Object.fromEntries(Array.from(output.matchAll(/^([^:\r\n]+):[ \t]+(\d+)\.\r?$/gm), ([, name, count]) => [name, Number(count)]));
+  const anonymousPages = pages['Anonymous pages'];
+  const purgeablePages = pages['Pages purgeable'];
+  const wiredPages = pages['Pages wired down'];
+  const compressorPages = pages['Pages occupied by compressor'];
+  if (!cpu || ![memoryTotal, pageSize, anonymousPages, purgeablePages, wiredPages, compressorPages].every(Number.isSafeInteger)) return null;
 
   const idle = Number(cpu[1]);
-  const memoryUsed = Number(memory[1]) * 1024 ** 'BKMGTPE'.indexOf(memory[2]);
-  const memoryUnused = Number(memory[3]) * 1024 ** 'BKMGTPE'.indexOf(memory[4]);
-  const memoryTotal = memoryUsed + memoryUnused;
-  if (idle > 100 || memoryTotal <= 0) throw new Error('目标服务器返回的资源信息无效');
+  if (idle > 100 || memoryTotal <= 0 || pageSize <= 0) throw new Error('目标服务器返回的资源信息无效');
+  const appPages = Math.max(0, anonymousPages - purgeablePages);
+  const memoryUsed = (appPages + wiredPages + compressorPages) * pageSize;
   return { cpu:100 - idle, memory:(memoryUsed / memoryTotal) * 100 };
 }
 function parseServerStatusOutput(output) {
