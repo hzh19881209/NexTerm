@@ -1109,7 +1109,16 @@
   }
   function renderTabs() {
     const tabs = $('#tabs'); if (!tabs) return; stopTabDrag(); const scrollLeft = tabs.scrollLeft;
-    const tabMarkup = [...state.tabs.values()].map((tab) => { const server = state.servers.find((item) => item.id === tab.serverId); const safeTabId = escapeHtml(tab.id); return `<div class="tab ${tab.id === state.activeTab ? 'active' : ''}${tab.approvalEnabled ? ' auto-approval' : ''}${tab.taskWasWorking ? ' working' : ''}" data-tab="${safeTabId}" title="${escapeHtml(tab.name)}"><button type="button" class="tab-drag-handle${tab.approvalEnabled ? ' auto' : ''}" data-tab-drag data-approval-toggle="${safeTabId}" title="${tab.approvalEnabled ? '自动审批已开启，点击关闭（长按可拖动排序）' : '点击开启自动审批（长按可拖动排序）'}" aria-label="长按拖动 ${escapeHtml(tab.name)} 标签排序" aria-pressed="${tab.approvalEnabled ? 'true' : 'false'}">${connectionIcon(tab.connected, tab.needsAttention, server?.color, tab.approvalEnabled)}</button>${tab.taskWasWorking ? '<span class="tab-working-dot" title="Codex 正在运行" aria-label="Codex 正在运行"></span>' : ''}<span class="tab-name">${escapeHtml(tab.name)}</span><button type="button" class="close" data-close="${safeTabId}" title="关闭 ${escapeHtml(tab.name)}" aria-label="关闭 ${escapeHtml(tab.name)}">×</button></div>`; }).join('');
+    const tabMarkup = [...state.tabs.values()].map((tab) => {
+      const server = state.servers.find((item) => item.id === tab.serverId);
+      const safeTabId = escapeHtml(tab.id);
+      const safeTabName = escapeHtml(tab.name);
+      const approvalTitle = tab.approvalEnabled ? '自动审批已开启，点击关闭（长按可拖动排序）' : '点击开启自动审批（长按可拖动排序）';
+      return `<div class="tab ${tab.id === state.activeTab ? 'active' : ''}${tab.approvalEnabled ? ' auto-approval' : ''}${tab.taskWasWorking ? ' working' : ''}" data-tab="${safeTabId}" title="${safeTabName}">
+        <button type="button" class="tab-drag-handle${tab.approvalEnabled ? ' auto' : ''}" data-tab-drag data-approval-toggle="${safeTabId}" title="${approvalTitle}" aria-label="长按拖动 ${safeTabName} 标签排序" aria-pressed="${tab.approvalEnabled ? 'true' : 'false'}"><span class="tab-working-ring" role="img" title="Codex 正在运行" aria-label="Codex 正在运行"></span>${connectionIcon(tab.connected, tab.needsAttention, server?.color, tab.approvalEnabled)}</button>
+        <span class="tab-name">${safeTabName}</span><button type="button" class="close" data-close="${safeTabId}" title="关闭 ${safeTabName}" aria-label="关闭 ${safeTabName}">×</button>
+      </div>`;
+    }).join('');
     // Codex redraws several times a second. Replacing identical markup during
     // a click swaps the pointerdown target out from under the browser, making
     // tab switching look dead. Only rebuild when a rendered attribute changed.
@@ -1500,29 +1509,14 @@
     renderTabs();
   }
   // Mirror the live Codex status of every tab into cheap UI signals:
-  // the tab-strip "working" dot, the browser tab title, and the animated
+  // the tab-strip "working" ring, the browser tab title, and the animated
   // favicon.  Called on every recognized status transition.
   function syncTabWorkingIndicators() {
     const tabs = $('#tabs'); if (!tabs) return;
-    let changed = false;
     tabs.querySelectorAll('[data-tab]').forEach((node) => {
       const tab = state.tabs.get(node.dataset.tab); if (!tab) return;
-      const working = Boolean(tab.taskWasWorking);
-      node.classList.toggle('working', working);
-      let dot = node.querySelector('.tab-working-dot');
-      if (working && !dot) {
-        dot = document.createElement('span');
-        dot.className = 'tab-working-dot';
-        dot.title = 'Codex 正在运行';
-        dot.setAttribute('aria-label', 'Codex 正在运行');
-        node.insertBefore(dot, node.querySelector('.tab-name'));
-        changed = true;
-      } else if (!working && dot) {
-        dot.remove();
-        changed = true;
-      }
+      node.classList.toggle('working', Boolean(tab.taskWasWorking));
     });
-    if (changed) requestAnimationFrame(updateTabOverflowControls);
   }
   function refreshRunningIndicators() {
     syncTabWorkingIndicators();
