@@ -612,8 +612,15 @@ test('Codex file approval uses the current diff or a freshly verified project sc
   ]);
   const reviewed = approvalPrompt.analyzeApprovalScreen(editDiff);
   const summary = approvalPrompt.analyzeApprovalScreen(`${editDiff}\n\n${codexEditSummary}`);
+  const tempPath = '/tmp/newbackup-storage-empty-20261221.cjs';
+  const tempSummary = approvalPrompt.analyzeApprovalScreen(`${codexFileEditPreview([
+    'Description: command failed; retry without sandbox?',
+    `Destination: ${tempPath}`
+  ]).replace('› 1.', '> 1.')}\n\nPress enter to confirm or esc to cancel`);
   assert.equal(reviewed.editDetails, 'diff');
   assert.equal(summary.editDetails, 'summary');
+  assert.equal(tempSummary.editDetails, 'summary');
+  assert.deepEqual(tempSummary.editDestinations, [tempPath]);
   assert.equal(approvalPrompt.analyzeApprovalScreen(codexFileEditPreview([
     '--- config.py', '+++ config.py', '@@ -1 +1 @@', '-enabled = False', '+enabled = True'
   ])).editDetails, 'diff');
@@ -634,7 +641,7 @@ test('Codex file approval uses the current diff or a freshly verified project sc
     isSameStuckApprovalPrompt: () => false, approvalMaskSecrets: String, findServer: () => null,
     findHighRiskPrecedent: () => null, parseApprovalDecision: JSON.parse,
     queryApprovalProject: async (_session, destinations) => {
-      assert.deepEqual(destinations, summary.editDestinations);
+      assert.deepEqual(destinations, current.editDestinations);
       return projects.shift() || null;
     },
     approvalChatJson: async (_model, input) => {
@@ -699,9 +706,24 @@ test('Codex file approval uses the current diff or a freshly verified project sc
   await evaluate();
   assert.ok(prompts.at(-1).includes(editDiff));
   assert.deepEqual(keys, ['\r', '\r', '\r']);
+
+  current = tempSummary;
+  const tempProject = { directory: '/data/newbackup', signature: 'verified temporary file', temporaryCount: 1 };
+  choice = 'approve_always';
+  projects = [tempProject, { ...tempProject, signature: 'file changed' }];
+  await evaluate();
+  assert.equal(stopped.at(-1), 'codex_edit_missing_diff');
+  assert.equal(keys.length, 3);
+
+  projects = [tempProject, tempProject];
+  await evaluate();
+  assert.match(prompts.at(-1), /已通过 SSH 核验全部目标。其中 1 个是以当前项目名命名的 \/tmp 临时文件/);
+  assert.ok(prompts.at(-1).includes(tempPath));
+  assert.equal(messages.at(-1).choice, 'approve_once');
+  assert.deepEqual(keys, ['\r', '\r', '\r', '\r']);
 });
 
-test('Codex approval probes the remote shell and rejects destinations that resolve outside its project', async (t) => {
+test('Codex approval probes the remote project and checks the identity of project-named temporary files', async (t) => {
   const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
   const context = vm.createContext({ Buffer, path, setTimeout, clearTimeout });
   vm.runInContext([
@@ -709,8 +731,10 @@ test('Codex approval probes the remote shell and rejects destinations that resol
     serverSource.slice(serverSource.indexOf('function isApprovalProjectPath('), serverSource.indexOf('// --- Windows remote desktop'))
   ].join('\n'), context);
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'nexterm-approval-'));
-  const project = path.join(temporary, 'project');
-  const sibling = path.join(temporary, 'project-sibling');
+  const projectName = path.basename(temporary);
+  const project = path.join(temporary, projectName);
+  const sibling = `${project}-sibling`;
+  const tempFile = `/tmp/${projectName}-storage-empty.cjs`;
   const source = path.join(project, 'src');
   fs.mkdirSync(source, { recursive:true });
   fs.mkdirSync(sibling);
@@ -718,6 +742,7 @@ test('Codex approval probes the remote shell and rejects destinations that resol
   const shell = spawn('/bin/sh', ['-c', 'read -r nexterm_test_stop'], { cwd:source });
   t.after(() => {
     shell.stdin.end();
+    fs.rmSync(tempFile, { recursive:true, force:true });
     fs.rmSync(temporary, { recursive:true, force:true });
   });
   const client = {
@@ -742,6 +767,32 @@ test('Codex approval probes the remote shell and rejects destinations that resol
   execFileSync('git', ['init', '--quiet', project]);
   assert.equal((await context.queryApprovalProject({ ...session, initialCwd:'' }, [path.join(project, 'doc.md')]))?.directory, project);
   assert.equal(await context.queryApprovalProject({ ...session, client:{ exec() { throw new Error('SSH disconnected'); } } }, [path.join(project, 'doc.md')]), null);
+
+  assert.equal(await verify([`/tmp/${projectName}other-storage-empty.cjs`]), null);
+  assert.equal(await verify([`/TMP/${path.basename(tempFile)}`]), null);
+  assert.equal(await verify([`/tmp/${projectName}-storage-empty.conf`]), null);
+  assert.equal(await verify([`/tmp/${projectName}-scratch/storage-empty.cjs`]), null);
+  const missing = await verify([tempFile, path.join(project, 'doc.md')]);
+  assert.equal(missing?.temporaryCount, 1);
+  assert.equal(missing?.directory, project);
+  assert.equal((await verify([tempFile, path.join(project, 'doc.md')]))?.signature, missing.signature);
+  assert.equal(await verify([tempFile, path.join(sibling, 'doc.md')]), null);
+
+  fs.writeFileSync(tempFile, 'temporary test', { mode:0o600, flag:'wx' });
+  const existing = await verify([tempFile, path.join(project, 'doc.md')]);
+  assert.equal(existing?.temporaryCount, 1);
+  assert.notEqual(existing.signature, missing.signature);
+  fs.chmodSync(tempFile, 0o666);
+  assert.equal(await verify([tempFile]), null);
+  fs.chmodSync(tempFile, 0o600);
+  fs.linkSync(tempFile, path.join(project, 'hardlink.cjs'));
+  assert.equal(await verify([tempFile]), null);
+  fs.unlinkSync(tempFile);
+  fs.symlinkSync(path.join(project, 'missing.cjs'), tempFile);
+  assert.equal(await verify([tempFile]), null);
+  fs.unlinkSync(tempFile);
+  fs.mkdirSync(tempFile);
+  assert.equal(await verify([tempFile]), null);
 });
 
 test('folded approval is reviewed in full only after a verified redraw of the same request', async () => {
