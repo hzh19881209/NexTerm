@@ -1,7 +1,10 @@
 const assert = require('node:assert/strict');
+const { execFile, execFileSync, spawn } = require('node:child_process');
 const crypto = require('node:crypto');
+const { EventEmitter } = require('node:events');
 const { test } = require('node:test');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { Terminal } = require('@xterm/headless');
@@ -585,15 +588,21 @@ test('Codex edit approval keeps the current card and its complete list of destin
       assert.equal(state.cli, 'codex');
       assert.equal(state.editDetails, 'summary');
       assert.equal(state.block, `${codexEditSummary}${footer}`);
+      assert.deepEqual(state.editDestinations, ['/data/newbackup/.env.example', '/data/newbackup/.gitignore', '/data/newbackup/config.py', '/data/newbackup/services/encryption_config.py']);
       assert.deepEqual(state.options.map((option) => option.kind), ['approve_once', 'approve_always', 'deny']);
     }
   }
   assert.equal(approvalPrompt.analyzeApprovalScreen(`${codexEditSummary}\n\n${oldCommand}`).editDetails, '');
   const drawing = `${oldCommand}\n\n${codexEditSummary.split('› 1.')[0]}`;
   assert.equal(approvalPrompt.analyzeApprovalScreen(drawing).inputRequired, false);
+  for (const edited of [
+    codexEditSummary.replace('encryption_config.py', 'encryption_config...'),
+    codexEditSummary.replace('encryption_config.py', '../config.py'),
+    codexEditSummary.replace('encryption_config.py', 'encryption_\nconfig.py')
+  ]) assert.deepEqual(approvalPrompt.analyzeApprovalScreen(edited).editDestinations, []);
 });
 
-test('Codex file approval uses the current diff and refuses model approval of paths alone', async () => {
+test('Codex file approval uses the current diff or a freshly verified project scope', async () => {
   const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
   const editDiff = codexFileEditPreview([
     '*** Update File: /data/newbackup/config.py',
@@ -611,6 +620,8 @@ test('Codex file approval uses the current diff and refuses model approval of pa
 
   let current;
   let choice;
+  let risk = 'low';
+  let projects = [];
   const prompts = [];
   const messages = [];
   const keys = [];
@@ -622,11 +633,17 @@ test('Codex file approval uses the current diff and refuses model approval of pa
     approvalDecisionRateLimit: () => ({ blocked:false }), approvalScreenHash: () => 'screen',
     isSameStuckApprovalPrompt: () => false, approvalMaskSecrets: String, findServer: () => null,
     findHighRiskPrecedent: () => null, parseApprovalDecision: JSON.parse,
+    queryApprovalProject: async (_session, destinations) => {
+      assert.deepEqual(destinations, summary.editDestinations);
+      return projects.shift() || null;
+    },
     approvalChatJson: async (_model, input) => {
       prompts.push(input[1].content);
-      return JSON.stringify({ choice, risk:'low', reason:'项目内配置编辑' });
+      return JSON.stringify({ choice, risk, reason:'项目内配置编辑' });
     },
     recordApprovalDecision: () => {}, clearApprovalFailures: () => {}, auditEvent: () => {},
+    id: () => 'test-id', now: () => '', usersFile: '', writeJson: () => {},
+    APPROVAL_HIGH_RISK_CONTEXT_BYTES: 4_000, APPROVAL_HIGH_RISK_MAX: 4,
     approvalSend: (_session, message) => messages.push(message), scheduleApprovalScan: () => {},
     finishApprovalPreview: () => {}, approvalWriteKeys: (_session, key) => { keys.push(key); return true; },
     stopSessionApproval: (_session, reason) => stopped.push(reason)
@@ -653,11 +670,78 @@ test('Codex file approval uses the current diff and refuses model approval of pa
     assert.deepEqual(keys, []);
   }
 
+  const project = { directory:'/data/newbackup', signature:'verified' };
+  choice = 'approve_once';
+  projects = [project, { ...project, signature:'changed' }];
+  await evaluate();
+  assert.match(prompts.at(-1), /已通过 SSH 核验全部目标均位于当前项目目录/);
+  assert.equal(stopped.at(-1), 'codex_edit_missing_diff');
+  assert.deepEqual(keys, []);
+
+  projects = [project];
+  risk = 'high';
+  await evaluate();
+  assert.equal(stopped.at(-1), 'unsafe');
+  assert.deepEqual(keys, []);
+
+  for (const modelChoice of ['approve_once', 'approve_always']) {
+    projects = [project, project];
+    choice = modelChoice;
+    risk = 'low';
+    await evaluate();
+    assert.equal(projects.length, 0);
+    assert.equal(messages.at(-1).choice, 'approve_once');
+    assert.equal(keys.at(-1), '\r');
+  }
+
   current = reviewed;
   choice = 'approve_once';
   await evaluate();
   assert.ok(prompts.at(-1).includes(editDiff));
-  assert.deepEqual(keys, ['\r']);
+  assert.deepEqual(keys, ['\r', '\r', '\r']);
+});
+
+test('Codex approval probes the remote shell and rejects destinations that resolve outside its project', async (t) => {
+  const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+  const context = vm.createContext({ Buffer, path, setTimeout, clearTimeout });
+  vm.runInContext([
+    serverSource.slice(serverSource.indexOf('function normalizeInitialCwd('), serverSource.indexOf('function consumeShellOutput(')),
+    serverSource.slice(serverSource.indexOf('function isApprovalProjectPath('), serverSource.indexOf('// --- Windows remote desktop'))
+  ].join('\n'), context);
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'nexterm-approval-'));
+  const project = path.join(temporary, 'project');
+  const sibling = path.join(temporary, 'project-sibling');
+  const source = path.join(project, 'src');
+  fs.mkdirSync(source, { recursive:true });
+  fs.mkdirSync(sibling);
+  fs.symlinkSync(sibling, path.join(project, 'linked'));
+  const shell = spawn('/bin/sh', ['-c', 'read -r nexterm_test_stop'], { cwd:source });
+  t.after(() => {
+    shell.stdin.end();
+    fs.rmSync(temporary, { recursive:true, force:true });
+  });
+  const client = {
+    exec(command, callback) {
+      const channel = new EventEmitter();
+      const probe = execFile('/bin/sh', ['-c', command], { encoding:'buffer' }, (error, stdout) => {
+        channel.emit('data', stdout);
+        channel.emit('close', error?.code ?? 0);
+      });
+      channel.close = () => probe.kill();
+      callback(null, channel);
+    }
+  };
+  const session = { client, shellPid:shell.pid, initialCwd:project };
+  const verify = (destinations) => context.queryApprovalProject(session, destinations);
+  assert.equal((await verify([path.join(project, "doc's notes.md"), path.join(project, 'new', 'test.js')]))?.directory, project);
+  assert.equal(await verify([path.join(project, 'doc.md'), path.join(sibling, 'doc.md')]), null);
+  assert.equal(await verify([path.join(project, 'linked', 'doc.md')]), null);
+  assert.equal(await verify([path.join(project, '.env.local')]), null);
+  assert.equal((await verify([path.join(project, '.env.example')]))?.directory, project);
+  assert.equal(await context.queryApprovalProject({ ...session, initialCwd:'' }, [path.join(project, 'doc.md')]), null);
+  execFileSync('git', ['init', '--quiet', project]);
+  assert.equal((await context.queryApprovalProject({ ...session, initialCwd:'' }, [path.join(project, 'doc.md')]))?.directory, project);
+  assert.equal(await context.queryApprovalProject({ ...session, client:{ exec() { throw new Error('SSH disconnected'); } } }, [path.join(project, 'doc.md')]), null);
 });
 
 test('folded approval is reviewed in full only after a verified redraw of the same request', async () => {
