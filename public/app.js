@@ -1520,9 +1520,7 @@
   }
   function refreshRunningIndicators() {
     syncTabWorkingIndicators();
-    const { working, waiting } = currentRunningCounts();
-    renderRunningFavicon(working, waiting);
-    document.title = state.takenOverTabs.size ? '会话已接力 · NexTerm' : waiting ? '⚡ 需要操作 · NexTerm' : 'NexTerm · Web SSH Workspace';
+    renderRunningFavicon(currentRunningIndicators());
   }
   function updateAttentionTitle() { refreshRunningIndicators(); }
   function clearTabAttention(tab) {
@@ -3736,61 +3734,64 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
     syncAllTabStreamVisibility();
     if (!isOffline()) { refreshSystemStatus(); refreshServerStatuses(); }
   }
-  // Animated favicon: while any Codex session is working the tab icon spins
-  // (a 12-position arc); a prompt waiting for input shows a static amber dot.
-  // A 300ms interval keeps the motion smooth enough for a 16x16 icon without
-  // redrawing every animation frame.
-  function currentRunningCounts() {
+  function currentRunningIndicators() {
     let working = 0;
-    let waiting = 0;
+    const waitingColors = new Set();
     for (const item of state.tabs.values()) {
       if (!item?.connected || !item?.terminal) continue;
       const status = latestCodexStatus(item);
-      if (status.codexActive && !status.inputRequired) working += 1;
-      else if (status.inputRequired) waiting += 1;
-    }
-    return { working, waiting };
-  }
-  function paintRunningFavicon(workingCount, waitingCount, phase) {
-    const size = 64;
-    const cx = size / 2; const cy = size / 2; const r = 21;
-    const ring = `<circle cx="32" cy="32" r="21" fill="${workingCount > 1 ? '#243447' : 'none'}" stroke="#243447" stroke-width="7"/>`;
-    let arc = '';
-    let countBadge = '';
-    if (workingCount > 0) {
-      const sweep = 132;
-      const step = (360 / 12) * phase;
-      const start = (-90 + step) * Math.PI / 180;
-      const end = (-90 + step + sweep) * Math.PI / 180;
-      const x1 = cx + r * Math.cos(start); const y1 = cy + r * Math.sin(start);
-      const x2 = cx + r * Math.cos(end); const y2 = cy + r * Math.sin(end);
-      arc = `<path d="M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)}" fill="none" stroke="#66e3b4" stroke-width="7" stroke-linecap="round"/>`;
-      if (workingCount > 1) {
-        const label = String(workingCount);
-        const fontSize = Math.min(32, 52 / label.length);
-        countBadge = `<text x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="central" fill="#66e3b4" font-family="sans-serif" font-size="${fontSize}" font-weight="700">${label}</text>`;
+      if (status.inputRequired) {
+        const color = state.servers.find((server) => server.id === item.serverId)?.color || '';
+        waitingColors.add(/^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : '#ffd166');
+      } else if (status.codexActive) {
+        working += 1;
       }
-    } else if (waitingCount > 0) {
-      arc = '<circle cx="32" cy="32" r="10" fill="#ffd166"/>';
     }
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${ring}${arc}${countBadge}</svg>`;
+    return { working, waitingColors: [...waitingColors] };
+  }
+
+  function paintRunningFavicon({ working, waitingColors }, frame) {
+    const slot = Math.floor(frame / 4);
+    let icon = '<circle cx="32" cy="32" r="21" fill="none" stroke="#243447" stroke-width="7"/>';
+    if (waitingColors.length && (!working || slot % 2 === 0)) {
+      const colorIndex = (working ? Math.floor(slot / 2) : slot) % waitingColors.length;
+      const color = waitingColors[colorIndex];
+      icon = `<rect width="64" height="64" rx="14" fill="${serverForeground(color)}"/><path d="M37 4 9 37h19l-4 23 31-34H36l5-22Z" fill="${color}"/>`;
+    } else if (working) {
+      const rotation = (frame % 12) * 30;
+      icon = `<circle cx="32" cy="32" r="28" fill="${working > 1 ? '#243447' : 'none'}" stroke="#243447" stroke-width="7"/>`;
+      icon += `<circle cx="32" cy="32" r="28" pathLength="360" stroke-dasharray="132 228" transform="rotate(${rotation - 90} 32 32)" fill="none" stroke="#66e3b4" stroke-width="7" stroke-linecap="round"/>`;
+      if (working > 1) {
+        const label = String(working);
+        const fontSize = Math.min(44, 72 / label.length);
+        icon += `<text x="32" y="32" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-family="sans-serif" font-size="${fontSize}" font-weight="700">${label}</text>`;
+      }
+    }
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${icon}</svg>`;
     const url = `data:image/svg+xml,${encodeURIComponent(svg)}`;
     let link = document.querySelector('link[data-running-favicon]');
     if (!link) { link = document.createElement('link'); link.rel = 'icon'; link.type = 'image/svg+xml'; link.dataset.runningFavicon = ''; document.head.appendChild(link); }
     if (link.href !== url) link.href = url;
   }
-  let faviconPhase = 0;
-  let faviconBusy = false;
-  let faviconIdle = false;
-  function renderRunningFavicon(workingCount, waitingCount) {
-    const busy = workingCount > 0;
-    if (busy === faviconBusy && waitingCount === faviconIdle && !busy) return;
-    faviconBusy = busy; faviconIdle = busy ? 0 : waitingCount;
-    if (busy) paintRunningFavicon(workingCount, 0, faviconPhase);
-    else paintRunningFavicon(0, waitingCount, 0);
+  let faviconFrame = 0;
+  let faviconStatus = { working: 0, waitingColors: [] };
+  function renderRunningFavicon(status) {
+    const { working, waitingColors } = status;
+    if (Boolean(working) !== Boolean(faviconStatus.working) || waitingColors.join() !== faviconStatus.waitingColors.join()) {
+      faviconFrame = 0;
+    }
+    faviconStatus = status;
+    const title = state.takenOverTabs.size ? '会话已接力 · NexTerm' : waitingColors.length ? '需要操作 · NexTerm' : 'NexTerm · Web SSH Workspace';
+    if (document.title !== title) document.title = title;
+    paintRunningFavicon(status, faviconFrame);
   }
-  setInterval(() => { if (!faviconBusy || document.hidden) return; faviconPhase = (faviconPhase + 1) % 12; const counts = currentRunningCounts(); if (!counts.working) { renderRunningFavicon(0, counts.waiting); return; } paintRunningFavicon(counts.working, 0, faviconPhase); }, 300);
-  paintRunningFavicon(0, 0, 0);
+  setInterval(() => {
+    const { working, waitingColors } = faviconStatus;
+    if (!waitingColors.length && (!working || document.hidden)) return;
+    faviconFrame += 1;
+    renderRunningFavicon(currentRunningIndicators());
+  }, 300);
+  paintRunningFavicon(faviconStatus, faviconFrame);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       syncAllTabStreamVisibility();
