@@ -80,7 +80,9 @@ npm run dev
 
 在「设置 → 自动审批模型（大模型）」中配置一个兼容 OpenAI Chat Completions 协议的模型，可用于 TokenMeter 网关、LM Studio、Ollama、vLLM、OpenAI 等。Base URL 通常以 `/v1` 结尾，本地服务可不填 API Key；密钥使用 `APP_SECRET` 派生的密钥 AES-256-GCM 加密后保存在服务端，不会下发到浏览器（界面只显示末 4 位）。每个账户最多 8 个模型，可分别「测试」验证连通性。
 
-点击终端标签上的闪电图标（或会话栏的「自动审批」按钮）后，服务端会复用已有的无头终端画面来判断 Codex 等 CLI 是否弹出了确认提示，并把画面片段交给模型评估，随后自动按键：
+左键点击终端标签上的闪电图标可开启或关闭自动审批。模型拒绝并停止自动审批后，可以再次点击闪电图标重新开启。点击会话栏的审批状态可查看审批历史。
+
+开启后，服务端会复用已有的无头终端画面来判断 Codex 等 CLI 是否弹出了确认提示，并把画面片段交给模型评估，随后按判定结果处理：
 
 - `approve_once` → 按 1（Yes, proceed）
 - `approve_always` → 按 2（Yes, and don't ask again）

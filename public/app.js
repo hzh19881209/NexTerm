@@ -1136,7 +1136,6 @@
       const clickedTab = state.tabs.get(node.dataset.tab);
       if (handle?.dataset.approvalToggle) {
         event.preventDefault();
-        if (clickedTab && clickedTab.id === state.activeTab && !clickedTab.approvalEnabled && clickedTab.approvalStopReason) { openApprovalHistoryModal(clickedTab); return; }
         toggleTabApproval(clickedTab); return;
       }
       activateTab(node.dataset.tab);
