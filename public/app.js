@@ -139,7 +139,7 @@
   }
   function serverOsLabel(server) { return SERVER_OS_LABELS[detectServerOs(server)] || '其他 / 未知'; }
   function serverOsIcon(server) { const os = detectServerOs(server); return `<svg class="server-os-svg os-${os}" viewBox="0 0 24 24" aria-hidden="true">${SERVER_OS_ICONS[os] || SERVER_OS_ICONS.unknown}</svg>`; }
-  const brandMark = (className = '') => `<span class="brand-mark${className ? ` ${className}` : ''}"><img src="/nexterm.svg" alt="" /></span>`;
+  const brandMark = (className = '') => `<span class="brand-mark${className ? ` ${className}` : ''}" aria-hidden="true"><span class="nx-logo-frame"><span class="nx-logo-sheen"></span></span><span class="nx-logo-aura"></span><span class="nx-logo-stage"><span class="nx-logo-orbit"></span><span class="nx-cube nx-cube-outer"><i class="nx-face nx-f-front"></i><i class="nx-face nx-f-back"></i><i class="nx-face nx-f-right"></i><i class="nx-face nx-f-left"></i><i class="nx-face nx-f-top"></i><i class="nx-face nx-f-bottom"></i><span class="nx-cube nx-cube-inner"><i class="nx-core-face nx-f-front"></i><i class="nx-core-face nx-f-back"></i><i class="nx-core-face nx-f-right"></i><i class="nx-core-face nx-f-left"></i><i class="nx-core-face nx-f-top"></i><i class="nx-core-face nx-f-bottom"></i></span></span></span></span>`;
   localStorage.removeItem(TOKEN_STORAGE_KEY); localStorage.removeItem(LEGACY_TOKEN_STORAGE_KEY);
   const state = { csrfToken:'', user:null, previousLogin:null, servers:[], serverStatuses:new Map(), serverStatusTimer:null, serverStatusRefreshing:false, tabs:new Map(), activeTab:null, sidebarOpen:false, sidebarCollapsed:localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1', cwdPollTimer:null, systemStatusTimer:null, systemStatus:null, collapsedServerGroups:new Set(), takenOverTabs:new Set() };
   try {
@@ -207,7 +207,8 @@
     const style = serverColor ? ` style="--connection-color:${serverColor}"` : '';
     return `<svg class="connection-icon ${connected ? 'connected' : 'disconnected'}${attention ? ' attention' : ''}${auto ? ' auto' : ''}${serverColor ? ' has-server-color' : ''}"${style} viewBox="0 0 24 24" role="img" aria-label="${auto ? '自动审批已开启（点击关闭）' : '点击开启自动审批'}"><path class="connection-bolt" d="M13.7 2.5 5.4 13.3h6.2l-1.3 8.2 8.3-11h-6.2l1.3-8Z"/>${connected ? '' : '<path class="connection-slash" d="M4.5 4.5 19.5 19.5"/>'}</svg>`;
   };
-  const CLIENT_BUILD_TAG = 'nexterm-evolution-61-sftp-ux-upgrade';
+  const CLIENT_BUILD_TAG = 'nexterm-evolution-62-3d-brand-icon';
+  const NEXTERM_ICON_URL = `/nexterm.svg?v=${CLIENT_BUILD_TAG}`;
   const notify = (message, type = 'info') => {
     const toast = document.createElement('div');
     toast.className = type === 'error' ? 'toast toast-error' : 'toast';
@@ -1157,11 +1158,11 @@
   function clearClientSession() { state.csrfToken = ''; state.user = null; if (state.cwdPollTimer) clearInterval(state.cwdPollTimer); if (state.systemStatusTimer) clearInterval(state.systemStatusTimer); if (state.serverStatusTimer) clearInterval(state.serverStatusTimer); state.cwdPollTimer = null; state.systemStatusTimer = null; state.serverStatusTimer = null; state.systemStatus = null; state.serverStatuses.clear(); state.serverStatusRefreshing = false; state.takenOverTabs.clear(); document.querySelector('[data-takeover-dialog]')?.remove(); localStorage.removeItem(SESSION_STORAGE_KEY); localStorage.removeItem(LEGACY_SESSION_STORAGE_KEY); state.tabs.forEach((tab) => { tab.manualClose = true; if (tab.kind === 'vnc') disposeVnc(tab); else disposeTerminal(tab); tab.upload?.currentXhr?.abort(); if (tab.attentionTimer) clearTimeout(tab.attentionTimer); if (tab.approvalStatusTimer) clearTimeout(tab.approvalStatusTimer); resolveCwdRequests(tab); tab.ws?.close(); }); state.tabs.clear(); state.activeTab = null; renderLogin(); }
   async function logout() { try { if (state.csrfToken) await api('/api/auth/logout', { method:'POST', body:'{}' }); } catch { /* clear local state even if the session already expired */ } finally { clearClientSession(); } }
   function renderLogin() {
-    app.innerHTML = `<div class="login-shell"><form class="login-card" id="login-form"><div class="brand">${brandMark()}<div><h1>NexTerm</h1><small>Web SSH workspace</small></div></div><div class="field"><label>用户名</label><input name="username" autocomplete="username" autofocus required /></div><div class="field"><label>密码</label><input name="password" type="password" autocomplete="current-password" required /></div><div class="field"><label>动态验证码 <small>已信任的设备可留空</small></label><input name="otp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="FreeOTP 生成的 6 位验证码" /></div><label class="remember-device"><input name="rememberDevice" type="checkbox" /><span><strong>记住此设备</strong><small>本次 MFA 验证成功后，30 天内登录无需再次输入动态验证码。</small></span></label><div class="error" id="login-error" role="alert" aria-live="polite"></div><button class="primary" type="submit">登录</button></form></div>`;
+    app.innerHTML = `<div class="login-shell"><form class="login-card" id="login-form"><div class="brand">${brandMark('login-brand-mark')}<div><h1>NexTerm</h1><small>Web SSH workspace</small></div></div><div class="field"><label>用户名</label><input name="username" autocomplete="username" autofocus required /></div><div class="field"><label>密码</label><input name="password" type="password" autocomplete="current-password" required /></div><div class="field"><label>动态验证码 <small>已信任的设备可留空</small></label><input name="otp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="FreeOTP 生成的 6 位验证码" /></div><label class="remember-device"><input name="rememberDevice" type="checkbox" /><span><strong>记住此设备</strong><small>本次 MFA 验证成功后，30 天内登录无需再次输入动态验证码。</small></span></label><div class="error" id="login-error" role="alert" aria-live="polite"></div><button class="primary" type="submit">登录</button></form></div>`;
     $('#login-form').addEventListener('submit', async (event) => { event.preventDefault(); const form = new FormData(event.currentTarget); const error = $('#login-error'); const otp = $('#login-form [name="otp"]'); error.textContent = ''; try { const result = await api('/api/auth/login', { method:'POST', body: JSON.stringify({ username: form.get('username'), password: form.get('password'), otp: form.get('otp'), rememberDevice: form.get('rememberDevice') === 'on' }) }); state.previousLogin = result.previousLogin || null; if (result.user.mustChangePassword) renderChangePassword(); else await loadWorkspace(); } catch (e) { error.textContent = e.message; if (e.code === 'TOTP_REQUIRED' || e.code === 'TOTP_INVALID') { otp?.focus(); otp?.select(); } } });
   }
   function renderChangePassword() {
-    app.innerHTML = `<div class="login-shell"><form class="login-card" id="change-password-form"><div class="brand">${brandMark()}<div><h1>设置新密码</h1><small>首次登录需要完成此步骤</small></div></div><p style="color:var(--muted);font-size:13px;line-height:1.6">为了保护你的 NexTerm 管理员账户，请先将初始密码修改为仅你知道的新密码。</p><div class="field"><label>当前密码</label><input name="currentPassword" type="password" autocomplete="current-password" required /></div><div class="field"><label>新密码（至少 12 位）</label><input name="newPassword" type="password" autocomplete="new-password" minlength="12" required /></div><div class="field"><label>确认新密码</label><input name="confirmPassword" type="password" autocomplete="new-password" minlength="12" required /></div><div class="error" id="change-password-error"></div><button class="primary" type="submit">保存并进入工作区</button><button class="ghost-btn" id="change-logout" type="button" style="width:100%;margin-top:10px">退出登录</button></form></div>`;
+    app.innerHTML = `<div class="login-shell"><form class="login-card" id="change-password-form"><div class="brand">${brandMark('login-brand-mark')}<div><h1>设置新密码</h1><small>首次登录需要完成此步骤</small></div></div><p style="color:var(--muted);font-size:13px;line-height:1.6">为了保护你的 NexTerm 管理员账户，请先将初始密码修改为仅你知道的新密码。</p><div class="field"><label>当前密码</label><input name="currentPassword" type="password" autocomplete="current-password" required /></div><div class="field"><label>新密码（至少 12 位）</label><input name="newPassword" type="password" autocomplete="new-password" minlength="12" required /></div><div class="field"><label>确认新密码</label><input name="confirmPassword" type="password" autocomplete="new-password" minlength="12" required /></div><div class="error" id="change-password-error"></div><button class="primary" type="submit">保存并进入工作区</button><button class="ghost-btn" id="change-logout" type="button" style="width:100%;margin-top:10px">退出登录</button></form></div>`;
     $('#change-logout').onclick = logout;
     $('#change-password-form').addEventListener('submit', async (event) => { event.preventDefault(); const form = new FormData(event.currentTarget); const error = $('#change-password-error'); error.textContent = ''; try { await api('/api/auth/change-password', { method:'POST', body: JSON.stringify(Object.fromEntries(form)) }); await loadWorkspace(); } catch (e) { error.textContent = e.message; } });
   }
@@ -5248,8 +5249,18 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
   }
 
   function paintRunningFavicon({ working, waitingColors }, frame) {
+    let link = document.querySelector('link[data-running-favicon]');
+    if (!waitingColors.length && !working) {
+      if (link) {
+        if (link.getAttribute('href') !== NEXTERM_ICON_URL) link.href = NEXTERM_ICON_URL;
+      } else {
+        const staticLink = document.querySelector('link[rel="icon"]');
+        if (staticLink && staticLink.getAttribute('href') !== NEXTERM_ICON_URL) staticLink.href = NEXTERM_ICON_URL;
+      }
+      return;
+    }
     const slot = Math.floor(frame / 4);
-    let icon = '<circle cx="32" cy="32" r="21" fill="none" stroke="#243447" stroke-width="7"/>';
+    let icon = '';
     if (waitingColors.length && (!working || slot % 2 === 0)) {
       const colorIndex = (working ? Math.floor(slot / 2) : slot) % waitingColors.length;
       const color = waitingColors[colorIndex];
@@ -5266,7 +5277,6 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
     }
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${icon}</svg>`;
     const url = `data:image/svg+xml,${encodeURIComponent(svg)}`;
-    let link = document.querySelector('link[data-running-favicon]');
     if (!link) { link = document.createElement('link'); link.rel = 'icon'; link.type = 'image/svg+xml'; link.dataset.runningFavicon = ''; document.head.appendChild(link); }
     if (link.href !== url) link.href = url;
   }

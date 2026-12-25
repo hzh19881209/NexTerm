@@ -1984,6 +1984,41 @@ test('upgraded SFTP panel UX contracts, POSIX permission formatting, sorting and
   // 4) Split-view CSS & cache-busting query match CLIENT_BUILD_TAG
   assert.match(cssText, /\.session\.sftp-open\.sftp-split/);
   assert.match(cssText, /\.sftp-drop-overlay/);
-  assert.match(htmlText, /\/styles\.css\?v=nexterm-evolution-61-sftp-ux-upgrade/);
-  assert.match(htmlText, /\/app\.js\?v=nexterm-evolution-61-sftp-ux-upgrade/);
+  const buildTagMatch = appSourceText.match(/const CLIENT_BUILD_TAG = '([^']+)';/);
+  assert.ok(buildTagMatch && buildTagMatch[1], 'CLIENT_BUILD_TAG must be defined');
+  const buildTag = buildTagMatch[1];
+  assert.ok(htmlText.includes(`/styles.css?v=${buildTag}`), 'styles.css cache tag must match CLIENT_BUILD_TAG');
+  assert.ok(htmlText.includes(`/app.js?v=${buildTag}`), 'app.js cache tag must match CLIENT_BUILD_TAG');
+});
+
+test('3D animated geometric brand icon across login, workspace, about modal and idle favicon', () => {
+  const appSourceText = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  const cssText = fs.readFileSync(path.join(__dirname, '../public/styles.css'), 'utf8');
+  const htmlText = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
+  const svgText = fs.readFileSync(path.join(__dirname, '../public/nexterm.svg'), 'utf8');
+
+  // 1) Animated 3D isometric tesseract SVG asset
+  assert.match(svgText, /<svg[^>]*viewBox="0 0 64 64"/);
+  assert.match(svgText, /<polygon\b/);
+  assert.match(svgText, /<animateTransform\b/);
+  assert.match(svgText, /<animate\b/);
+
+  // 2) True CSS 3D hypercube brand mark wired to login, change-password, topbar, welcome & about
+  assert.match(appSourceText, /nx-cube-outer[\s\S]*nx-cube-inner/);
+  assert.match(appSourceText, /brandMark\('login-brand-mark'\)/);
+  assert.match(appSourceText, /brandMark\('top-brand-mark'\)/);
+  assert.match(appSourceText, /brandMark\('welcome-brand-mark'\)/);
+  assert.match(appSourceText, /brandMark\('about-mark'\)/);
+
+  // 3) CSS 3D perspective, preserve-3d, keyframes and reduced-motion guard
+  assert.match(cssText, /transform-style:\s*preserve-3d;/);
+  assert.match(cssText, /@keyframes nx-cube-orbit/);
+  assert.match(cssText, /@keyframes nx-core-spin/);
+  assert.match(cssText, /@keyframes nx-orbit-spin/);
+  assert.match(cssText, /@media \(prefers-reduced-motion: reduce\)/);
+
+  // 4) Idle browser tab favicon uses the redesigned nexterm.svg instead of an empty gray ring
+  const buildTag = appSourceText.match(/const CLIENT_BUILD_TAG = '([^']+)';/)[1];
+  assert.ok(htmlText.includes(`/nexterm.svg?v=${buildTag}`), 'index.html favicon must carry cache-busting query');
+  assert.match(appSourceText, /if \(!waitingColors\.length && !working\)[\s\S]{0,360}NEXTERM_ICON_URL/);
 });
