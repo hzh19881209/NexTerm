@@ -8,6 +8,32 @@
   const SIDEBAR_STORAGE_KEY = 'nexterm_sidebar_collapsed';
   const SERVER_GROUPS_STORAGE_KEY = 'nexterm_collapsed_server_groups';
   const MOBILE_FONT_STORAGE_KEY = 'nexterm_mobile_terminal_font_size';
+  const SFTP_SORT_STORAGE_KEY = 'nexterm_sftp_sort';
+  const SFTP_HIDDEN_STORAGE_KEY = 'nexterm_sftp_show_hidden';
+  const SFTP_LAYOUT_STORAGE_KEY = 'nexterm_sftp_layout';
+  const SFTP_SPLIT_WIDTH_STORAGE_KEY = 'nexterm_sftp_split_width';
+  const SFTP_NAME_COLLATOR = typeof Intl !== 'undefined' && typeof Intl.Collator === 'function' ? new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' }) : null;
+  const loadSftpPrefs = () => {
+    let sort = { key: 'name', dir: 'asc' };
+    try {
+      const parsed = JSON.parse(localStorage.getItem(SFTP_SORT_STORAGE_KEY) || '{}');
+      if (['name', 'size', 'modifyTime'].includes(parsed.key) && ['asc', 'desc'].includes(parsed.dir)) sort = parsed;
+    } catch { /* ignore */ }
+    const showHidden = localStorage.getItem(SFTP_HIDDEN_STORAGE_KEY) !== '0';
+    const layout = localStorage.getItem(SFTP_LAYOUT_STORAGE_KEY) === 'split' ? 'split' : 'full';
+    const rawWidth = Number(localStorage.getItem(SFTP_SPLIT_WIDTH_STORAGE_KEY) || 520);
+    const splitWidth = Number.isFinite(rawWidth) ? Math.max(340, Math.min(960, Math.round(rawWidth))) : 520;
+    return { sort, showHidden, layout, splitWidth };
+  };
+  const sftpPrefs = loadSftpPrefs();
+  const saveSftpPrefs = () => {
+    try {
+      localStorage.setItem(SFTP_SORT_STORAGE_KEY, JSON.stringify(sftpPrefs.sort));
+      localStorage.setItem(SFTP_HIDDEN_STORAGE_KEY, sftpPrefs.showHidden ? '1' : '0');
+      localStorage.setItem(SFTP_LAYOUT_STORAGE_KEY, sftpPrefs.layout);
+      localStorage.setItem(SFTP_SPLIT_WIDTH_STORAGE_KEY, String(sftpPrefs.splitWidth));
+    } catch { /* ignore */ }
+  };
   const MOBILE_LAYOUT_QUERY = '(max-width: 760px), ((pointer: coarse) and (max-height: 520px))';
   const isMobileLayout = () => (typeof window.matchMedia === 'function' ? window.matchMedia(MOBILE_LAYOUT_QUERY).matches : innerWidth <= 760);
   const CWD_POLL_MS = 1800;
@@ -181,7 +207,7 @@
     const style = serverColor ? ` style="--connection-color:${serverColor}"` : '';
     return `<svg class="connection-icon ${connected ? 'connected' : 'disconnected'}${attention ? ' attention' : ''}${auto ? ' auto' : ''}${serverColor ? ' has-server-color' : ''}"${style} viewBox="0 0 24 24" role="img" aria-label="${auto ? '自动审批已开启（点击关闭）' : '点击开启自动审批'}"><path class="connection-bolt" d="M13.7 2.5 5.4 13.3h6.2l-1.3 8.2 8.3-11h-6.2l1.3-8Z"/>${connected ? '' : '<path class="connection-slash" d="M4.5 4.5 19.5 19.5"/>'}</svg>`;
   };
-  const CLIENT_BUILD_TAG = 'nexterm-evolution-60-codex-mouse-sgr-snapshot';
+  const CLIENT_BUILD_TAG = 'nexterm-evolution-61-sftp-ux-upgrade';
   const notify = (message, type = 'info') => {
     const toast = document.createElement('div');
     toast.className = type === 'error' ? 'toast toast-error' : 'toast';
@@ -194,7 +220,8 @@
       const previousFocus = document.activeElement;
       const titleId = `dialog-title-${crypto.randomUUID()}`;
       const backdrop = document.createElement('div'); backdrop.className = 'modal-backdrop'; backdrop.dataset.confirmDialog = '';
-      backdrop.innerHTML = `<div class="modal confirm-modal ${escapeHtml(tone)}" role="alertdialog" aria-modal="true" aria-labelledby="${escapeHtml(titleId)}"><div class="modal-head"><h3 id="${escapeHtml(titleId)}">${escapeHtml(title)}</h3><button type="button" class="icon-btn" data-dialog-cancel aria-label="关闭">×</button></div><div class="modal-body dialog-body"><p class="dialog-message">${escapeHtml(message)}</p>${meta ? `<div class="dialog-meta">${escapeHtml(meta)}</div>` : ''}${detail ? `<pre class="paste-preview">${escapeHtml(detail)}</pre>` : ''}</div><div class="modal-actions"><button type="button" class="secondary" data-dialog-cancel>${escapeHtml(cancelLabel)}</button><button type="button" class="primary" data-dialog-confirm>${escapeHtml(confirmLabel)}</button></div></div>`;
+      const confirmClass = tone === 'danger' ? 'primary confirm-danger-btn' : 'primary';
+      backdrop.innerHTML = `<div class="modal confirm-modal ${escapeHtml(tone)}" role="alertdialog" aria-modal="true" aria-labelledby="${escapeHtml(titleId)}"><div class="modal-head"><h3 id="${escapeHtml(titleId)}">${escapeHtml(title)}</h3><button type="button" class="icon-btn" data-dialog-cancel aria-label="关闭">×</button></div><div class="modal-body dialog-body"><p class="dialog-message">${escapeHtml(message)}</p>${meta ? `<div class="dialog-meta">${escapeHtml(meta)}</div>` : ''}${detail ? `<pre class="paste-preview">${escapeHtml(detail)}</pre>` : ''}</div><div class="modal-actions"><button type="button" class="secondary" data-dialog-cancel>${escapeHtml(cancelLabel)}</button><button type="button" class="${confirmClass}" data-dialog-confirm>${escapeHtml(confirmLabel)}</button></div></div>`;
       let settled = false;
       const finish = (confirmed) => {
         if (settled) return;
@@ -208,6 +235,55 @@
       backdrop.onclick = (event) => { if (event.target === backdrop) finish(false); };
       document.addEventListener('keydown', onKeyDown, true); document.body.appendChild(backdrop);
       $('[data-dialog-cancel]', backdrop)?.focus();
+    });
+  }
+  function openInputDialog({ title, message = '', label = '名称', value = '', placeholder = '', confirmLabel = '确定', cancelLabel = '取消', selectStem = false, validate = null }) {
+    return new Promise((resolve) => {
+      const previousFocus = document.activeElement;
+      const titleId = `input-dialog-${crypto.randomUUID()}`;
+      const backdrop = document.createElement('div');
+      backdrop.className = 'modal-backdrop';
+      backdrop.dataset.inputDialog = '';
+      backdrop.innerHTML = `<div class="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="${escapeHtml(titleId)}"><div class="modal-head"><h3 id="${escapeHtml(titleId)}">${escapeHtml(title)}</h3><button type="button" class="icon-btn" data-dialog-cancel aria-label="关闭">×</button></div><form data-input-form><div class="modal-body dialog-body">${message ? `<p class="dialog-message">${escapeHtml(message)}</p>` : ''}<div class="field"><label>${escapeHtml(label)}</label><input name="value" value="${escapeHtml(value)}" placeholder="${escapeHtml(placeholder)}" autocomplete="off" spellcheck="false" required /></div><div class="error" data-dialog-error role="alert"></div></div><div class="modal-actions"><button type="button" class="secondary" data-dialog-cancel>${escapeHtml(cancelLabel)}</button><button type="submit" class="primary">${escapeHtml(confirmLabel)}</button></div></form></div>`;
+      const input = $('[name="value"]', backdrop);
+      const errorBox = $('[data-dialog-error]', backdrop);
+      let settled = false;
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        document.removeEventListener('keydown', onKeyDown, true);
+        backdrop.remove();
+        if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
+        resolve(result);
+      };
+      const onKeyDown = (event) => {
+        const modals = document.querySelectorAll('.modal-backdrop');
+        if (modals[modals.length - 1] !== backdrop) return;
+        if (event.key === 'Escape') { event.preventDefault(); finish(null); }
+      };
+      backdrop.querySelectorAll('[data-dialog-cancel]').forEach((button) => { button.onclick = () => finish(null); });
+      backdrop.onclick = (event) => { if (event.target === backdrop) finish(null); };
+      input.oninput = () => { if (errorBox.textContent) errorBox.textContent = ''; };
+      $('[data-input-form]', backdrop).onsubmit = (event) => {
+        event.preventDefault();
+        const trimmed = String(input.value || '').trim();
+        if (!trimmed) { errorBox.textContent = `请输入${label}`; input.focus(); return; }
+        if (typeof validate === 'function') {
+          const messageText = validate(trimmed);
+          if (messageText) { errorBox.textContent = messageText; input.focus(); return; }
+        }
+        finish(trimmed);
+      };
+      document.addEventListener('keydown', onKeyDown, true);
+      document.body.appendChild(backdrop);
+      input.focus();
+      if (selectStem && value) {
+        const dotIndex = value.lastIndexOf('.');
+        if (dotIndex > 0) input.setSelectionRange(0, dotIndex);
+        else input.select();
+      } else {
+        input.select();
+      }
     });
   }
   const hasMultipleLines = (value) => /\r\n|\r|\n/.test(String(value || ''));
@@ -449,11 +525,33 @@
     if (hasTerminalSelectionGesture(tab)) { requestTerminalAppCopy(tab); return; }
     await pasteClipboardToTerminal(tab);
   }
+  const SFTP_UI_ICONS = {
+    back:'<svg class="sftp-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 6.5-5.5 5.5 5.5 5.5"/></svg>',
+    forward:'<svg class="sftp-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6.5 5.5 5.5-5.5 5.5"/></svg>',
+    up:'<svg class="sftp-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5.5m-5.5 5.5L12 5.5l5.5 5.5"/></svg>',
+    cwd:'<svg class="sftp-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.2"/><path d="m7.5 9.5 3 2.5-3 2.5M12.5 14.5h4"/></svg>',
+    edit:'<svg class="sftp-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 3.8a2.1 2.1 0 0 1 3 3L8.2 18.1 4 19.3l1.2-4.2L16.5 3.8Z"/></svg>',
+    copy:'<svg class="sftp-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"/></svg>',
+    split:'<svg class="sftp-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M12 4.5v15"/></svg>',
+    full:'<svg class="sftp-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M8.5 9.5 6 12l2.5 2.5m7-5L18 12l-2.5 2.5"/></svg>',
+    close:'<svg class="sftp-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6.5 6.5 11 11m0-11-11 11"/></svg>',
+    upload:'<svg class="sftp-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5V4.5m-4.5 4.5L12 4.5l4.5 4.5"/><path d="M4.5 15.5v2.5A1.5 1.5 0 0 0 6 19.5h12a1.5 1.5 0 0 0 1.5-1.5v-2.5"/></svg>',
+    uploadFolder:'<svg class="sftp-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5h6l2 2h9v9a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z"/><path d="M12 16v-5m-2.5 2.5L12 11l2.5 2.5"/></svg>',
+    newFolder:'<svg class="sftp-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5h6l2 2h9v9a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z"/><path d="M12 11.5v5m-2.5-2.5h5"/></svg>',
+    newFile:'<svg class="sftp-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3.5h7l4.5 4.5v12.5H6.5a1.5 1.5 0 0 1-1.5-1.5V5a1.5 1.5 0 0 1 1.5-1.5Z"/><path d="M13.5 3.5V8H18M12 11.5v5m-2.5-2.5h5"/></svg>',
+    refresh:'<svg class="sftp-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7.5v4.5h-4.5"/><path d="M18.4 16.5A7.5 7.5 0 1 1 20 12"/></svg>',
+    search:'<svg class="sftp-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>',
+    eye:'<svg class="sftp-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.6"/></svg>',
+    eyeOff:'<svg class="sftp-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 3.5 20.5 20.5"/><path d="M10.5 6.2A9.9 9.9 0 0 1 12 6c6 0 9.5 6 9.5 6a16.5 16.5 0 0 1-3.3 3.9M6.5 8.1A16.5 16.5 0 0 0 2.5 12s3.5 6 9.5 6a9.6 9.6 0 0 0 3.4-.6"/></svg>',
+    download:'<svg class="sftp-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5v11m-4.5-4.5L12 15.5l4.5-4.5"/><path d="M4.5 15.5v2.5A1.5 1.5 0 0 0 6 19.5h12a1.5 1.5 0 0 0 1.5-1.5v-2.5"/></svg>',
+    trash:'<svg class="sftp-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 6.5h15M9.5 6.5V4.8c0-.7.6-1.3 1.3-1.3h2.4c.7 0 1.3.6 1.3 1.3v1.7m-7.5 0 .8 12.2a1.5 1.5 0 0 0 1.5 1.3h5.4a1.5 1.5 0 0 0 1.5-1.3l.8-12.2M10 10.5v5.5m4-5.5v5.5"/></svg>',
+    more:'<svg class="sftp-ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg>'
+  };
   // Shared SFTP panel markup + wiring so SSH and Windows(VNC) tabs get the
   // exact same file-management UI. The panel talks to /api/servers/:id/files,
   // which the server routes to a plain SFTP client for Windows hosts.
   function sftpPanelMarkup() {
-    return `<div class="sftp-toolbar"><div class="sftp-toolbar-nav"><button class="ghost-btn" type="button" data-up aria-label="上一级目录">←</button><input class="path-input" value="/" aria-label="当前路径" /><button class="ghost-btn" type="button" data-sftp-close title="关闭文件面板">关闭</button></div><div class="sftp-toolbar-actions"><button class="ghost-btn" type="button" data-refresh>刷新</button><button class="ghost-btn" type="button" data-mkdir>新建目录</button><label class="ghost-btn sftp-upload-btn"><span>上传</span><input type="file" class="sftp-file-input" data-upload multiple /></label><label class="ghost-btn sftp-upload-btn" data-upload-directory-wrap><span>上传文件夹</span><input type="file" class="sftp-file-input" data-upload-directory webkitdirectory directory multiple /></label></div></div><div class="upload-status hidden" data-upload-status role="status" aria-live="polite"><div class="upload-meta"><span data-upload-label>准备上传</span><span class="upload-percent" data-upload-percent>0%</span><button class="secondary danger" type="button" data-upload-cancel>取消上传</button></div><progress data-upload-progress max="100" value="0"></progress><div class="upload-detail" data-upload-detail></div></div><div class="file-list"><div class="file-row head"><span>名称</span><span>大小</span><span>修改时间</span><span></span></div><div data-files></div></div>`;
+    return `<div class="sftp-resizer" data-sftp-resizer title="拖动调整文件面板宽度" aria-hidden="true"></div><div class="sftp-toolbar"><div class="sftp-toolbar-nav"><div class="sftp-nav-btns"><button class="sftp-icon-btn" type="button" data-back title="后退 (Alt+←)" aria-label="后退" disabled>${SFTP_UI_ICONS.back}</button><button class="sftp-icon-btn" type="button" data-forward title="前进 (Alt+→)" aria-label="前进" disabled>${SFTP_UI_ICONS.forward}</button><button class="sftp-icon-btn" type="button" data-up title="上一级目录 (Backspace)" aria-label="上一级目录">${SFTP_UI_ICONS.up}</button><button class="sftp-icon-btn sftp-cwd-btn" type="button" data-sync-cwd title="定位到终端当前目录" aria-label="定位到终端当前目录">${SFTP_UI_ICONS.cwd}</button></div><div class="sftp-path-shell" data-path-shell><div class="sftp-breadcrumbs" data-breadcrumbs role="navigation" aria-label="目录路径"></div><input class="path-input" value="/" aria-label="当前路径" spellcheck="false" autocomplete="off" /><div class="sftp-path-tools"><button class="sftp-mini-btn" type="button" data-edit-path title="手动输入路径 (Ctrl+L)" aria-label="手动输入路径">${SFTP_UI_ICONS.edit}</button><button class="sftp-mini-btn" type="button" data-copy-path title="复制当前路径" aria-label="复制当前路径">${SFTP_UI_ICONS.copy}</button></div></div><div class="sftp-win-btns"><button class="sftp-icon-btn sftp-layout-btn" type="button" data-sftp-layout title="切换右侧分栏 / 铺满视图" aria-label="切换布局">${SFTP_UI_ICONS.split}</button><button class="sftp-icon-btn sftp-close-btn" type="button" data-sftp-close title="关闭文件面板 (Esc)" aria-label="关闭文件面板">${SFTP_UI_ICONS.close}<span class="sftp-close-label">关闭</span></button></div></div><div class="sftp-subbar"><div class="sftp-toolbar-actions"><label class="ghost-btn sftp-btn-primary sftp-upload-btn" title="上传文件到当前目录">${SFTP_UI_ICONS.upload}<span>上传</span><input type="file" class="sftp-file-input" data-upload multiple /></label><label class="ghost-btn sftp-upload-btn" data-upload-directory-wrap title="上传整个文件夹（保留目录结构）">${SFTP_UI_ICONS.uploadFolder}<span>上传文件夹</span><input type="file" class="sftp-file-input" data-upload-directory webkitdirectory directory multiple /></label><button class="ghost-btn" type="button" data-mkdir title="新建目录">${SFTP_UI_ICONS.newFolder}<span>新建目录</span></button><button class="ghost-btn" type="button" data-mkfile title="新建文本文件">${SFTP_UI_ICONS.newFile}<span>新建文件</span></button><button class="ghost-btn" type="button" data-refresh title="刷新当前目录">${SFTP_UI_ICONS.refresh}<span>刷新</span></button></div><div class="sftp-toolbar-tools"><div class="sftp-filter-box">${SFTP_UI_ICONS.search}<input class="sftp-filter-input" type="search" data-filter placeholder="筛选当前目录…" aria-label="筛选当前目录" autocomplete="off" spellcheck="false" /><button class="sftp-filter-clear hidden" type="button" data-filter-clear aria-label="清空筛选">×</button></div><button class="ghost-btn sftp-hidden-toggle" type="button" data-toggle-hidden aria-pressed="true" title="显示或隐藏以 . 开头的隐藏文件">${SFTP_UI_ICONS.eye}<span>隐藏项</span></button></div></div></div><div class="sftp-loading-bar" data-sftp-loading aria-hidden="true"></div><div class="sftp-batch-bar hidden" data-batch-bar><span class="sftp-batch-summary" data-batch-summary>已选 0 项</span><div class="sftp-batch-actions"><button class="ghost-btn sftp-batch-btn" type="button" data-batch-download>${SFTP_UI_ICONS.download}<span>下载选中</span></button><button class="ghost-btn sftp-batch-btn danger" type="button" data-batch-delete>${SFTP_UI_ICONS.trash}<span>删除选中</span></button><button class="ghost-btn sftp-batch-btn" type="button" data-batch-clear>取消</button></div></div><div class="upload-status hidden" data-upload-status role="status" aria-live="polite"><div class="upload-meta"><span class="upload-stage-dot" data-upload-dot></span><span data-upload-label>准备上传</span><span class="upload-speed" data-upload-speed></span><span class="upload-percent" data-upload-percent>0%</span><button class="secondary danger" type="button" data-upload-cancel>取消上传</button></div><progress data-upload-progress max="100" value="0"></progress><div class="upload-detail" data-upload-detail></div></div><div class="file-list" data-file-list tabindex="-1"><div class="file-row head" data-file-head><label class="sftp-check-cell" title="全选 / 取消全选"><input type="checkbox" data-select-all aria-label="全选当前可见项" /></label><button class="sftp-sort-btn" type="button" data-sort="name"><span>名称</span><i class="sftp-sort-arrow"></i></button><span class="file-col-perm">权限</span><button class="sftp-sort-btn align-right file-col-size" type="button" data-sort="size"><span>大小</span><i class="sftp-sort-arrow"></i></button><button class="sftp-sort-btn file-col-time" type="button" data-sort="modifyTime"><span>修改时间</span><i class="sftp-sort-arrow"></i></button><span class="file-col-actions">操作</span></div><div data-files></div></div><div class="sftp-footer" data-sftp-footer><span class="sftp-footer-stats" data-sftp-stats>就绪</span><span class="sftp-footer-hint" data-sftp-hint>拖拽文件或文件夹即可上传 · / 搜索 · Esc 关闭</span></div><div class="sftp-drop-overlay hidden" data-drop-overlay aria-hidden="true"><div class="sftp-drop-card">${SFTP_UI_ICONS.upload}<strong>松开鼠标，上传到当前目录</strong><span data-drop-target>/</span><small>支持多文件与整个文件夹（自动保留目录结构）</small></div></div>`;
   }
   function isMobileDirectoryPickerUnsupported() {
     const ua = String(navigator.userAgent || '');
@@ -475,50 +573,493 @@
     }
     return collected;
   }
+  function readEntryFile(fileEntry) {
+    return new Promise((resolve, reject) => fileEntry.file(resolve, reject));
+  }
+  function readAllDirectoryEntries(dirEntry) {
+    return new Promise((resolve, reject) => {
+      const reader = dirEntry.createReader();
+      const all = [];
+      const readNext = () => {
+        reader.readEntries((batch) => {
+          if (!batch || !batch.length) resolve(all);
+          else { all.push(...batch); readNext(); }
+        }, reject);
+      };
+      readNext();
+    });
+  }
+  async function traverseFileSystemEntry(entry, prefix = '') {
+    if (!entry) return [];
+    if (entry.isFile) {
+      try {
+        const file = await readEntryFile(entry);
+        const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
+        return [{ file, relativePath, isDirectoryItem: Boolean(prefix) }];
+      } catch {
+        return [];
+      }
+    }
+    if (entry.isDirectory) {
+      const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const children = await readAllDirectoryEntries(entry).catch(() => []);
+      const results = [];
+      for (const child of children) {
+        const nested = await traverseFileSystemEntry(child, nextPrefix);
+        results.push(...nested);
+      }
+      return results;
+    }
+    return [];
+  }
+  async function collectDroppedFiles(dataTransfer) {
+    const items = [...(dataTransfer?.items || [])];
+    // Snapshot webkitGetAsEntry synchronously before any await (browsers clear DataTransferItemList afterwards).
+    const entries = items
+      .map((item) => (typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null))
+      .filter(Boolean);
+    if (entries.length) {
+      const collected = [];
+      for (const entry of entries) {
+        const batch = await traverseFileSystemEntry(entry, '');
+        collected.push(...batch);
+      }
+      if (collected.length) return collected;
+    }
+    return [...(dataTransfer?.files || [])].map((file) => ({ file, relativePath: file.name, isDirectoryItem: false }));
+  }
+  function canUseSftpSplit() {
+    return !isMobileLayout() && window.innerWidth >= 920;
+  }
+  function clampSftpSplitWidth(view, rawWidth) {
+    const containerWidth = view?.clientWidth || window.innerWidth || 1200;
+    const maxWidth = Math.max(340, Math.floor(containerWidth * 0.72));
+    return Math.max(340, Math.min(maxWidth, Math.round(Number(rawWidth) || 520)));
+  }
+  function syncSftpLayout(tab, options = {}) {
+    if (!tab?.view) return;
+    const view = tab.view;
+    const panel = $('.sftp-panel', view);
+    if (!panel) return;
+    const open = Boolean(tab.sftp);
+    const splitAllowed = canUseSftpSplit();
+    const isSplit = open && splitAllowed && sftpPrefs.layout === 'split';
+    view.classList.toggle('sftp-open', open);
+    view.classList.toggle('sftp-split', isSplit);
+    if (isSplit) {
+      const width = clampSftpSplitWidth(view, sftpPrefs.splitWidth);
+      view.style.setProperty('--sftp-split-width', `${width}px`);
+    } else {
+      view.style.removeProperty('--sftp-split-width');
+    }
+    const layoutBtn = $('[data-sftp-layout]', panel);
+    if (layoutBtn) {
+      layoutBtn.classList.toggle('hidden', !splitAllowed);
+      layoutBtn.classList.toggle('is-active', sftpPrefs.layout === 'split');
+      layoutBtn.innerHTML = sftpPrefs.layout === 'split' ? SFTP_UI_ICONS.full : SFTP_UI_ICONS.split;
+      layoutBtn.title = sftpPrefs.layout === 'split' ? '切换为铺满终端视图' : '切换为右侧分栏（边看终端边传文件）';
+      layoutBtn.setAttribute('aria-label', layoutBtn.title);
+    }
+    const cwdBtn = $('[data-sync-cwd]', panel);
+    if (cwdBtn) {
+      cwdBtn.classList.toggle('hidden', tab.kind !== 'ssh');
+      syncSftpCwdIndicator(tab);
+    }
+    if (options.fit !== false && tab.kind === 'ssh' && tab.terminal) {
+      requestAnimationFrame(() => scheduleTerminalFit(tab));
+    }
+  }
+  function syncSftpCwdIndicator(tab) {
+    if (!tab?.view || tab.kind !== 'ssh') return;
+    const cwdBtn = $('[data-sync-cwd]', tab.view);
+    if (!cwdBtn) return;
+    const termCwd = tab.currentDirectory ? sftpPath(tab.currentDirectory) : '';
+    const panelPath = tab.sftpState?.path ? sftpPath(tab.sftpState.path) : '';
+    const differs = Boolean(termCwd && panelPath && termCwd !== panelPath);
+    cwdBtn.classList.toggle('has-diff', differs);
+    cwdBtn.title = termCwd ? (differs ? `定位到终端当前目录：${termCwd}` : `已在终端当前目录：${termCwd}`) : '定位到终端当前目录';
+  }
+  function syncAllOpenSftpLayouts() {
+    state.tabs.forEach((tab) => {
+      if (tab.sftp && tab.view) syncSftpLayout(tab);
+    });
+  }
   // Wire the SFTP panel inside `view` for `tab`. resolveInitialDir returns a
   // promise for the starting directory (terminal cwd for SSH, "/" for Windows).
   function wireSftpPanel(tab, view, resolveInitialDir, options = {}) {
     const loadingText = options.loadingText || '正在加载目录…';
+    const panel = $('.sftp-panel', view);
     const sftpBtn = $('[data-sftp]', view);
+    const pathShell = $('[data-path-shell]', panel);
+    const pathInput = $('.path-input', panel);
+    const filterInput = $('[data-filter]', panel);
+    const filterClear = $('[data-filter-clear]', panel);
+    const hiddenBtn = $('[data-toggle-hidden]', panel);
+    const selectAllInput = $('[data-select-all]', panel);
+    const dropOverlay = $('[data-drop-overlay]', panel);
+    const dropTarget = $('[data-drop-target]', panel);
+    if (!tab.sftpState) {
+      tab.sftpState = { path: '/', lastTerminalCwd: '', initialized: false, items: [], visibleItems: [], filter: '', selected: new Set(), anchorName: '', focusIndex: -1, history: [], historyIndex: -1, loadSeq: 0, loading: false, error: '' };
+    }
     const syncSftpToggleBtn = () => {
       if (!sftpBtn) return;
       sftpBtn.classList.toggle('active', Boolean(tab.sftp));
       sftpBtn.setAttribute('aria-expanded', String(Boolean(tab.sftp)));
     };
+    const syncHiddenToggleBtn = () => {
+      if (!hiddenBtn) return;
+      hiddenBtn.setAttribute('aria-pressed', String(sftpPrefs.showHidden));
+      hiddenBtn.classList.toggle('is-active', sftpPrefs.showHidden);
+      hiddenBtn.innerHTML = `${sftpPrefs.showHidden ? SFTP_UI_ICONS.eye : SFTP_UI_ICONS.eyeOff}<span>隐藏项</span>`;
+      hiddenBtn.title = sftpPrefs.showHidden ? '当前显示隐藏文件，点击隐藏' : '当前已隐藏点文件，点击显示';
+    };
+    const setPathEditing = (editing, focus = true) => {
+      if (!pathShell || !pathInput) return;
+      pathShell.classList.toggle('is-editing', editing);
+      if (editing) {
+        pathInput.value = tab.sftpState.path || '/';
+        if (focus) {
+          pathInput.focus();
+          pathInput.select();
+        }
+      } else {
+        pathInput.value = tab.sftpState.path || '/';
+      }
+    };
     const toggleSftp = async (open = !tab.sftp) => {
       tab.sftp = Boolean(open);
-      const panel = $('.sftp-panel', view);
+      dismissSftpContextMenu();
       panel.classList.toggle('hidden', !tab.sftp);
       syncSftpToggleBtn();
-      if (!tab.sftp) return;
+      syncSftpLayout(tab);
+      if (!tab.sftp) {
+        if (!isMobileLayout() && tab.kind === 'ssh' && tab.terminal) {
+          requestAnimationFrame(() => tab.terminal?.focus?.());
+        }
+        return;
+      }
       if (document.activeElement instanceof HTMLElement && !panel.contains(document.activeElement)) {
         document.activeElement.blur();
       }
-      $('[data-files]', panel).innerHTML = `<div class="empty">${escapeHtml(loadingText)}</div>`;
+      syncHiddenToggleBtn();
+      syncSftpSortHeaders(panel);
+      if (!tab.sftpState.initialized) {
+        $('[data-files]', panel).innerHTML = sftpSkeletonMarkup(loadingText);
+      }
       const currentDirectory = await resolveInitialDir();
       if (!tab.sftp || !state.tabs.has(tab.id)) return;
       if (currentDirectory === null) return; // caller already rendered a hint
-      loadFiles(tab, currentDirectory || tab.currentDirectory || tab.initialCwd || $('.path-input', panel).value || '/');
+      const resolvedCwd = currentDirectory ? sftpPath(currentDirectory) : '';
+      let targetDir = tab.sftpState.path || '/';
+      if (!tab.sftpState.initialized) {
+        targetDir = resolvedCwd || (tab.currentDirectory ? sftpPath(tab.currentDirectory) : '') || (tab.initialCwd ? sftpPath(tab.initialCwd) : '') || pathInput.value || '/';
+        tab.sftpState.lastTerminalCwd = resolvedCwd;
+      } else if (resolvedCwd && resolvedCwd !== tab.sftpState.lastTerminalCwd) {
+        // Terminal cwd changed since SFTP was last opened: follow the terminal cleanly.
+        targetDir = resolvedCwd;
+        tab.sftpState.lastTerminalCwd = resolvedCwd;
+      }
+      loadFiles(tab, targetDir, { pushHistory: !tab.sftpState.initialized || targetDir !== tab.sftpState.path });
     };
     tab.openSftp = () => toggleSftp(true);
-    const closeBtn = $('[data-sftp-close]', view);
+    tab.closeSftp = () => toggleSftp(false);
+    tab.setSftpPathEditing = setPathEditing;
+
+    // Observe SFTP panel width so split view & tablets adapt column density cleanly.
+    try { tab.sftpResizeObserver?.disconnect?.(); } catch { /* ignore */ }
+    if (typeof ResizeObserver === 'function') {
+      const panelObserver = new ResizeObserver(() => {
+        if (!tab.sftp || !panel.offsetWidth) return;
+        const w = panel.offsetWidth;
+        panel.classList.toggle('sftp-compact', w < 700);
+        panel.classList.toggle('sftp-narrow', w < 480);
+      });
+      panelObserver.observe(panel);
+      tab.sftpResizeObserver = panelObserver;
+    }
+
+    // Draggable splitter for desktop split-view mode.
+    const resizer = $('[data-sftp-resizer]', panel);
+    if (resizer) {
+      resizer.onpointerdown = (event) => {
+        if (event.button !== 0 || !view.classList.contains('sftp-split')) return;
+        event.preventDefault();
+        resizer.setPointerCapture?.(event.pointerId);
+        view.classList.add('sftp-resizing');
+        const onMove = (moveEvent) => {
+          const rect = view.getBoundingClientRect();
+          const width = clampSftpSplitWidth(view, rect.right - moveEvent.clientX);
+          sftpPrefs.splitWidth = width;
+          view.style.setProperty('--sftp-split-width', `${width}px`);
+        };
+        const onEnd = () => {
+          view.classList.remove('sftp-resizing');
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onEnd);
+          window.removeEventListener('pointercancel', onEnd);
+          saveSftpPrefs();
+          if (tab.kind === 'ssh' && tab.terminal) scheduleTerminalFit(tab);
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onEnd);
+        window.addEventListener('pointercancel', onEnd);
+      };
+    }
+
+    const closeBtn = $('[data-sftp-close]', panel);
     if (closeBtn) closeBtn.onclick = (event) => { event.preventDefault(); event.stopPropagation(); toggleSftp(false); };
     if (sftpBtn) sftpBtn.onclick = () => toggleSftp();
-    const pathInput = $('.path-input', view);
+    const layoutBtn = $('[data-sftp-layout]', panel);
+    if (layoutBtn) {
+      layoutBtn.onclick = () => {
+        sftpPrefs.layout = sftpPrefs.layout === 'split' ? 'full' : 'split';
+        saveSftpPrefs();
+        syncAllOpenSftpLayouts();
+      };
+    }
+    const backBtn = $('[data-back]', panel);
+    if (backBtn) {
+      backBtn.onclick = () => {
+        const st = tab.sftpState;
+        if (st.historyIndex <= 0) return;
+        st.historyIndex -= 1;
+        loadFiles(tab, st.history[st.historyIndex], { pushHistory: false });
+      };
+    }
+    const forwardBtn = $('[data-forward]', panel);
+    if (forwardBtn) {
+      forwardBtn.onclick = () => {
+        const st = tab.sftpState;
+        if (st.historyIndex < 0 || st.historyIndex >= st.history.length - 1) return;
+        st.historyIndex += 1;
+        loadFiles(tab, st.history[st.historyIndex], { pushHistory: false });
+      };
+    }
+    const syncCwdBtn = $('[data-sync-cwd]', panel);
+    if (syncCwdBtn) {
+      syncCwdBtn.onclick = async () => {
+        const cwd = await resolveInitialDir();
+        if (!tab.sftp || !state.tabs.has(tab.id)) return;
+        if (!cwd) { notify('未能获取到终端当前目录', 'error'); return; }
+        const normalized = sftpPath(cwd);
+        tab.sftpState.lastTerminalCwd = normalized;
+        loadFiles(tab, normalized);
+      };
+    }
+    const breadcrumbs = $('[data-breadcrumbs]', panel);
+    if (breadcrumbs) {
+      breadcrumbs.onclick = (event) => {
+        const seg = event.target.closest('[data-crumb-path]');
+        if (seg) {
+          loadFiles(tab, seg.dataset.crumbPath);
+          return;
+        }
+        // Clicking empty space in the path bar opens direct path editing.
+        setPathEditing(true);
+      };
+    }
+    const editPathBtn = $('[data-edit-path]', panel);
+    if (editPathBtn) {
+      editPathBtn.onclick = (event) => {
+        event.stopPropagation();
+        const editing = pathShell?.classList.contains('is-editing');
+        setPathEditing(!editing);
+      };
+    }
+    const copyPathBtn = $('[data-copy-path]', panel);
+    if (copyPathBtn) {
+      copyPathBtn.onclick = (event) => {
+        event.stopPropagation();
+        copyText(tab.sftpState.path || pathInput?.value || '/', '当前目录路径已复制');
+      };
+    }
     if (pathInput) {
       pathInput.onkeydown = (event) => {
         if (event.key === 'Enter') {
           event.preventDefault();
-          loadFiles(tab, pathInput.value);
+          const next = pathInput.value;
+          setPathEditing(false, false);
+          loadFiles(tab, next);
+        } else if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          setPathEditing(false, false);
+        }
+      };
+      pathInput.onblur = () => {
+        setTimeout(() => {
+          if (document.activeElement !== pathInput) setPathEditing(false, false);
+        }, 120);
+      };
+    }
+    $('[data-refresh]', panel).onclick = () => loadFiles(tab, tab.sftpState.path || pathInput.value, { pushHistory: false, preserveSelection: true });
+    $('[data-up]', panel).onclick = () => {
+      const current = sftpPath(tab.sftpState.path || pathInput.value);
+      if (current === '/') return;
+      loadFiles(tab, current.split('/').slice(0, -1).join('/') || '/');
+    };
+    $('[data-mkdir]', panel).onclick = async () => {
+      const currentDir = sftpPath(tab.sftpState.path || pathInput.value);
+      const name = await openInputDialog({
+        title: '新建目录',
+        message: `将在 ${currentDir} 下创建新文件夹`,
+        label: '目录名称',
+        placeholder: '例如：assets 或 backup',
+        confirmLabel: '创建目录',
+        validate: (val) => {
+          if (val === '.' || val === '..' || val.includes('/') || val.includes('\\') || val.includes('\0')) return '目录名称不能包含斜杠或非法字符';
+          if (tab.sftpState.items.some((entry) => entry.name === val)) return '当前目录已存在同名文件或文件夹';
+          return '';
+        }
+      });
+      if (!name) return;
+      try {
+        await api(`/api/servers/${tab.serverId}/files/mkdir`, { method: 'POST', body: JSON.stringify({ path: currentDir, name }) });
+        notify(`已创建目录 ${name}`);
+        loadFiles(tab, currentDir, { pushHistory: false });
+      } catch (e) { notify(e.message, 'error'); }
+    };
+    const mkfileBtn = $('[data-mkfile]', panel);
+    if (mkfileBtn) {
+      mkfileBtn.onclick = () => openNewFileDialog(tab, sftpPath(tab.sftpState.path || pathInput.value));
+    }
+    if (filterInput) {
+      filterInput.oninput = () => {
+        tab.sftpState.filter = filterInput.value;
+        filterClear?.classList.toggle('hidden', !filterInput.value);
+        renderSftpFiles(tab);
+      };
+      filterInput.onkeydown = (event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          if (filterInput.value) {
+            filterInput.value = '';
+            tab.sftpState.filter = '';
+            filterClear?.classList.add('hidden');
+            renderSftpFiles(tab);
+          } else {
+            filterInput.blur();
+          }
         }
       };
     }
-    $('[data-refresh]', view).onclick = () => loadFiles(tab, $('.path-input', view).value);
-    $('[data-up]', view).onclick = () => { const current = sftpPath($('.path-input', view).value); loadFiles(tab, current === '/' ? '/' : current.split('/').slice(0, -1).join('/') || '/'); };
-    $('[data-mkdir]', view).onclick = async () => { const name = prompt('目录名称'); if (!name) return; try { await api(`/api/servers/${tab.serverId}/files/mkdir`, { method: 'POST', body: JSON.stringify({ path: $('.path-input', view).value, name }) }); loadFiles(tab, $('.path-input', view).value); } catch (e) { notify(e.message, 'error'); } };
-    const uploadInput = $('[data-upload]', view);
-    const uploadDirInput = $('[data-upload-directory]', view);
-    const handleUploadSelection = (event) => { const input = event.currentTarget; const files = [...(input.files || [])]; if (!files.length) return; startUploads(tab, files, view, input); };
+    if (filterClear) {
+      filterClear.onclick = () => {
+        if (!filterInput) return;
+        filterInput.value = '';
+        tab.sftpState.filter = '';
+        filterClear.classList.add('hidden');
+        renderSftpFiles(tab);
+        filterInput.focus();
+      };
+    }
+    if (hiddenBtn) {
+      syncHiddenToggleBtn();
+      hiddenBtn.onclick = () => {
+        sftpPrefs.showHidden = !sftpPrefs.showHidden;
+        saveSftpPrefs();
+        syncHiddenToggleBtn();
+        renderSftpFiles(tab);
+      };
+    }
+    panel.querySelectorAll('[data-sort]').forEach((btn) => {
+      btn.onclick = () => {
+        const key = btn.dataset.sort;
+        if (sftpPrefs.sort.key === key) sftpPrefs.sort.dir = sftpPrefs.sort.dir === 'asc' ? 'desc' : 'asc';
+        else sftpPrefs.sort = { key, dir: key === 'name' ? 'asc' : 'desc' };
+        saveSftpPrefs();
+        syncSftpSortHeaders(panel);
+        renderSftpFiles(tab);
+      };
+    });
+    if (selectAllInput) {
+      selectAllInput.onchange = () => {
+        const st = tab.sftpState;
+        if (selectAllInput.checked) st.visibleItems.forEach((item) => st.selected.add(item.name));
+        else st.visibleItems.forEach((item) => st.selected.delete(item.name));
+        renderSftpFiles(tab);
+      };
+    }
+    const batchClearBtn = $('[data-batch-clear]', panel);
+    if (batchClearBtn) {
+      batchClearBtn.onclick = () => {
+        tab.sftpState.selected.clear();
+        renderSftpFiles(tab);
+      };
+    }
+    const batchDownloadBtn = $('[data-batch-download]', panel);
+    if (batchDownloadBtn) {
+      batchDownloadBtn.onclick = async () => {
+        const st = tab.sftpState;
+        const selectedItems = st.items.filter((item) => st.selected.has(item.name));
+        const downloadable = selectedItems.filter((item) => item.type !== 'd');
+        if (!downloadable.length) { notify('所选项目中没有可直接下载的文件（目录暂不支持直接下载）', 'error'); return; }
+        if (downloadable.length < selectedItems.length) {
+          notify(`将依次下载 ${downloadable.length} 个文件（已自动跳过 ${selectedItems.length - downloadable.length} 个目录）`);
+        }
+        batchDownloadBtn.disabled = true;
+        try {
+          for (let i = 0; i < downloadable.length; i += 1) {
+            const item = downloadable[i];
+            await downloadFile(tab, sftpPath(`${st.path}/${item.name}`), item.name, null, { silentStart: downloadable.length > 1 });
+            if (i < downloadable.length - 1) await new Promise((resolve) => setTimeout(resolve, 260));
+          }
+          if (downloadable.length > 1) notify(`已发起 ${downloadable.length} 个文件的下载`);
+        } finally {
+          batchDownloadBtn.disabled = false;
+        }
+      };
+    }
+    const batchDeleteBtn = $('[data-batch-delete]', panel);
+    if (batchDeleteBtn) {
+      batchDeleteBtn.onclick = async () => {
+        const st = tab.sftpState;
+        const selectedItems = st.items.filter((item) => st.selected.has(item.name));
+        if (!selectedItems.length) return;
+        await deleteSftpItems(tab, st.path, selectedItems);
+      };
+    }
+
+    // Drag & drop upload directly onto the SFTP panel (files & nested folders).
+    let dragDepth = 0;
+    const isFileDrag = (event) => Array.from(event.dataTransfer?.types || []).includes('Files');
+    const hideDropOverlay = () => {
+      dragDepth = 0;
+      dropOverlay?.classList.add('hidden');
+      panel.classList.remove('is-dragover');
+    };
+    panel.addEventListener('dragenter', (event) => {
+      if (!isFileDrag(event)) return;
+      event.preventDefault();
+      dragDepth += 1;
+      if (dropTarget) dropTarget.textContent = `目标目录：${tab.sftpState.path || '/'}`;
+      dropOverlay?.classList.remove('hidden');
+      panel.classList.add('is-dragover');
+    });
+    panel.addEventListener('dragover', (event) => {
+      if (!isFileDrag(event)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    });
+    panel.addEventListener('dragleave', (event) => {
+      if (!isFileDrag(event)) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) hideDropOverlay();
+    });
+    panel.addEventListener('drop', async (event) => {
+      if (!isFileDrag(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      hideDropOverlay();
+      const entries = await collectDroppedFiles(event.dataTransfer);
+      if (!entries.length) { notify('未检测到可上传的文件（空文件夹可先使用“新建目录”）', 'info'); return; }
+      void startUploads(tab, entries, view, null);
+    });
+
+    const uploadInput = $('[data-upload]', panel);
+    const uploadDirInput = $('[data-upload-directory]', panel);
+    const handleUploadSelection = (event) => { const input = event.currentTarget; const files = [...(input.files || [])]; if (!files.length) return; void startUploads(tab, files, view, input); };
     if (uploadInput) uploadInput.onchange = handleUploadSelection;
     if (uploadDirInput) {
       uploadDirInput.onchange = handleUploadSelection;
@@ -530,7 +1071,7 @@
             const dirHandle = await window.showDirectoryPicker();
             const entries = await collectDirectoryPickerFiles(dirHandle);
             if (!entries.length) { notify('所选文件夹中没有可上传的文件', 'info'); return; }
-            startUploads(tab, entries, view, null);
+            void startUploads(tab, entries, view, null);
           } catch (error) {
             if (error?.name !== 'AbortError') notify(error?.message || '无法读取文件夹', 'error');
           }
@@ -540,8 +1081,9 @@
         uploadInput?.click();
       };
     }
-    const uploadCancelBtn = $('[data-upload-cancel]', view); if (uploadCancelBtn) uploadCancelBtn.onclick = () => { tab.upload?.currentXhr?.abort(); };
+    const uploadCancelBtn = $('[data-upload-cancel]', panel); if (uploadCancelBtn) uploadCancelBtn.onclick = () => { tab.upload?.currentXhr?.abort(); };
     syncSftpToggleBtn();
+    syncSftpLayout(tab, { fit: false });
     return toggleSftp;
   }
   function createTabState(server, options = {}) {
@@ -550,7 +1092,7 @@
     const approvalEnabled = options.approvalEnabled === true;
     const approvalRememberAll = options.approvalRememberAll === true;
     const safeTabId = typeof options.id === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(options.id) ? options.id : crypto.randomUUID();
-    return { id:safeTabId, serverId:server.id, name:String(options.name || server.name), initialCwd, currentDirectory:String(options.currentDirectory || initialCwd), kind, vnc:null, connected:false, ws:null, wsGeneration:0, reconnectBlocked:false, terminal:null, fit:null, unicode11:null, webgl:null, webglContextLossSub:null, webglContextLossCount:0, webglDisabled:false, resizeObserver:null, resizeFrame:null, sftp:false, upload:null, lastSeq:0, restoring:false, restoreGeneration:0, reconnectTimer:null, reconnectAttempt:0, manualClose:false, needsAttention:false, attentionTimer:null, taskWasWorking:false, lastCompletionKey:'', cwdRequests:new Map(), cwdRequestInFlight:false, approvalStateRequests:new Map(), approvalStateSynced:false, followOutput:true, approvalEnabled:kind === 'ssh' && approvalEnabled, approvalModelId:kind === 'ssh' ? String(options.approvalModelId || '') : '', approvalRememberAll, approvalStatus:'', approvalStatusTimer:null, approvalNotice:'', approvalStopReason:'', approvalStopReasonMessage:'' };
+    return { id:safeTabId, serverId:server.id, name:String(options.name || server.name), initialCwd, currentDirectory:String(options.currentDirectory || initialCwd), kind, vnc:null, connected:false, ws:null, wsGeneration:0, reconnectBlocked:false, terminal:null, fit:null, unicode11:null, webgl:null, webglContextLossSub:null, webglContextLossCount:0, webglDisabled:false, resizeObserver:null, sftpResizeObserver:null, resizeFrame:null, sftp:false, sftpState:null, upload:null, lastSeq:0, restoring:false, restoreGeneration:0, reconnectTimer:null, reconnectAttempt:0, manualClose:false, needsAttention:false, attentionTimer:null, taskWasWorking:false, lastCompletionKey:'', cwdRequests:new Map(), cwdRequestInFlight:false, approvalStateRequests:new Map(), approvalStateSynced:false, followOutput:true, approvalEnabled:kind === 'ssh' && approvalEnabled, approvalModelId:kind === 'ssh' ? String(options.approvalModelId || '') : '', approvalRememberAll, approvalStatus:'', approvalStatusTimer:null, approvalNotice:'', approvalStopReason:'', approvalStopReasonMessage:'' };
   }
   function persistSessions() {
     localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({ activeTab:state.activeTab, tabs:[...state.tabs.values()].map((tab) => ({ id:tab.id, serverId:tab.serverId, name:tab.name, kind:tab.kind === 'vnc' ? 'vnc' : 'ssh', initialCwd:tab.currentDirectory || tab.initialCwd || '', approvalEnabled:tab.approvalEnabled === true, approvalModelId:tab.approvalModelId || '', approvalRememberAll:tab.approvalRememberAll === true })) }));
@@ -589,7 +1131,7 @@
     tab.cwdRequestInFlight = true;
     try {
       const directory = await requestTabCwd(tab);
-      if (directory && directory !== tab.currentDirectory) { tab.currentDirectory = directory; updateTabNames(); }
+      if (directory && directory !== tab.currentDirectory) { tab.currentDirectory = directory; updateTabNames(); syncSftpCwdIndicator(tab); }
       return directory;
     } finally { tab.cwdRequestInFlight = false; }
   }
@@ -808,6 +1350,8 @@
     tab.awaitingSnapshotResync = false;
     try { tab.resizeObserver?.disconnect?.(); } catch { /* ignore */ }
     tab.resizeObserver = null;
+    try { tab.sftpResizeObserver?.disconnect?.(); } catch { /* ignore */ }
+    tab.sftpResizeObserver = null;
     try { tab.touchScroller?.dispose?.(); } catch { /* ignore */ }
     tab.touchScroller = null;
     detachTerminalWebgl(tab);
@@ -1894,7 +2438,7 @@ async function clearTabApprovalHistory(tab) {
     // Best-effort; the tab may already be gone.
   }
 }
-function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; tab.manualClose = true; if (tab.kind === 'vnc') disposeVnc(tab); else { void clearTabApprovalHistory(tab); disposeTerminal(tab); } tab.upload?.currentXhr?.abort(); if (tab.reconnectTimer) clearTimeout(tab.reconnectTimer); if (tab.attentionTimer) clearTimeout(tab.attentionTimer); if (tab.approvalStatusTimer) clearTimeout(tab.approvalStatusTimer); resolveCwdRequests(tab); tab.reconnectTimer = null; tab.attentionTimer = null; tab.approvalStatusTimer = null; if (tab.ws && tab.ws.readyState <= WebSocket.OPEN) { tab.ws.send(JSON.stringify({ type:'close' })); tab.ws.close(); } tab.view?.remove(); state.tabs.delete(tabId); state.takenOverTabs.delete(tabId); refreshSessionTakeoverDialog(); const next = state.tabs.keys().next().value; state.activeTab = next || null; persistSessions(); renderTabs(); if (next) activateTab(next); else $('#content').innerHTML = '<div class="welcome"><div class="welcome-card"><h2>选择服务器开始</h2><p>你的会话会显示在这里。</p></div></div>'; renderServers(); }
+function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; tab.manualClose = true; dismissSftpContextMenu(); try { tab.sftpResizeObserver?.disconnect?.(); } catch { /* ignore */ } tab.sftpResizeObserver = null; if (tab.kind === 'vnc') disposeVnc(tab); else { void clearTabApprovalHistory(tab); disposeTerminal(tab); } tab.upload?.currentXhr?.abort(); if (tab.reconnectTimer) clearTimeout(tab.reconnectTimer); if (tab.attentionTimer) clearTimeout(tab.attentionTimer); if (tab.approvalStatusTimer) clearTimeout(tab.approvalStatusTimer); resolveCwdRequests(tab); tab.reconnectTimer = null; tab.attentionTimer = null; tab.approvalStatusTimer = null; if (tab.ws && tab.ws.readyState <= WebSocket.OPEN) { tab.ws.send(JSON.stringify({ type:'close' })); tab.ws.close(); } tab.view?.remove(); state.tabs.delete(tabId); state.takenOverTabs.delete(tabId); refreshSessionTakeoverDialog(); const next = state.tabs.keys().next().value; state.activeTab = next || null; persistSessions(); renderTabs(); if (next) activateTab(next); else $('#content').innerHTML = '<div class="welcome"><div class="welcome-card"><h2>选择服务器开始</h2><p>你的会话会显示在这里。</p></div></div>'; renderServers(); }
   const CLIENT_WRITE_BACKLOG_BYTES = 256 * 1024;
   const CLIENT_WRITE_BACKLOG_CHUNKS = 120;
   function isTabStreamHidden(tab) {
@@ -2853,47 +3397,104 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
   function uploadErrorMessage(xhr) {
     try { const body = xhr.responseType === 'json' ? xhr.response : JSON.parse(xhr.responseText || '{}'); return body?.error || '上传失败'; } catch { return '上传失败'; }
   }
-  function setUploadStatus(view, { label, percent, detail, active = true, cancellable = false }) {
+  function formatEta(seconds) {
+    if (!Number.isFinite(seconds) || seconds <= 0) return '';
+    if (seconds < 60) return `剩余 ${Math.max(1, Math.ceil(seconds))} 秒`;
+    const mins = Math.floor(seconds / 60);
+    const secs = Math.ceil(seconds % 60);
+    if (mins < 60) return `剩余 ${mins} 分 ${secs} 秒`;
+    return `剩余 ${Math.floor(mins / 60)} 小时 ${mins % 60} 分`;
+  }
+  function setUploadStatus(view, { label, percent, detail, speed = '', stage = 'uploading', active = true, cancellable = false }) {
     const status = $('[data-upload-status]', view); if (!status) return;
     status.classList.toggle('hidden', !active); if (!active) return;
-    $('[data-upload-label]', status).textContent = label; $('[data-upload-percent]', status).textContent = `${Math.max(0, Math.min(100, percent))}%`;
-    $('[data-upload-progress]', status).value = Math.max(0, Math.min(100, percent)); $('[data-upload-detail]', status).textContent = detail || '';
+    status.dataset.stage = stage;
+    $('[data-upload-label]', status).textContent = label;
+    const speedNode = $('[data-upload-speed]', status);
+    if (speedNode) speedNode.textContent = speed || '';
+    $('[data-upload-percent]', status).textContent = `${Math.max(0, Math.min(100, percent))}%`;
+    $('[data-upload-progress]', status).value = Math.max(0, Math.min(100, percent));
+    $('[data-upload-detail]', status).textContent = detail || '';
     const cancel = $('[data-upload-cancel]', status); if (cancel) cancel.disabled = !cancellable;
   }
   function finishUpload(tab, view, input, message, type = 'info') {
     if (view.uploadHideTimer) clearTimeout(view.uploadHideTimer);
     const cancelled = type === 'cancelled';
-    setUploadStatus(view, { label: message, percent: type === 'error' || cancelled ? 0 : 100, detail: type === 'error' ? '请检查连接或重试。' : cancelled ? '本次上传未写入完整文件。' : '文件已写入远端目录。' });
+    const stage = type === 'error' ? 'error' : cancelled ? 'cancelled' : 'done';
+    setUploadStatus(view, { label: message, percent: type === 'error' || cancelled ? 0 : 100, speed: '', stage, detail: type === 'error' ? '请检查连接或重试。' : cancelled ? '本次上传未写入完整文件。' : '文件已写入远端目录。' });
     if (input) input.value = '';
     tab.upload = null;
-    view.uploadHideTimer = setTimeout(() => setUploadStatus(view, { active: false }), 2600);
-    notify(message, type);
+    view.uploadHideTimer = setTimeout(() => setUploadStatus(view, { active: false }), 2800);
+    notify(message, type === 'error' ? 'error' : 'info');
   }
-  function startUploads(tab, files, view, input) {
+  async function uploadSingleTextFile(tab, rootPath, fileName, content) {
+    const form = new FormData();
+    const file = new File([content], fileName, { type: 'text/plain;charset=utf-8' });
+    form.append('file', file);
+    form.append('path', sftpPath(rootPath));
+    form.append('relativePath', fileName);
+    const response = await fetch(`/api/servers/${tab.serverId}/files/upload`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: state.csrfToken ? { 'X-CSRF-Token': state.csrfToken } : {},
+      body: form
+    });
+    if (response.status === 401) { clearClientSession(); throw new Error('登录已过期，请重新登录'); }
+    let body = {};
+    try { body = await response.json(); } catch { /* empty */ }
+    if (!response.ok) throw new Error(body.error || '保存失败');
+    return body;
+  }
+  async function startUploads(tab, files, view, input) {
     if (tab.upload?.active) { notify('已有文件正在上传，请先取消当前上传', 'error'); if (input) input.value = ''; return; }
     if (view.uploadHideTimer) { clearTimeout(view.uploadHideTimer); view.uploadHideTimer = null; }
-    const rootPath = sftpPath($('.path-input', view).value);
-    const uploadSession = `upload-${Date.now().toString(36)}`;
+    const rootPath = sftpPath(tab.sftpState?.path || $('.path-input', view).value);
     const isDirectoryPick = Boolean(input && input.hasAttribute('data-upload-directory'));
-    const entries = files.map((item, index) => {
+    const entries = files.map((item) => {
       const file = item && item.file instanceof File ? item.file : item;
       const presetRelative = item && typeof item.relativePath === 'string' ? item.relativePath : '';
       const baseName = String(file.name || '').replace(/[\/:*?"<>|]/g, '_') || 'file';
-      const rawRelative = String(presetRelative || file.webkitRelativePath || '').replace(/\\/g, '/');
-      const segments = rawRelative.split('/').filter((segment) => segment && segment !== '.');
-      const relativePath = (isDirectoryPick || presetRelative) && segments.length ? segments.join('/') : `${uploadSession}/upload-${index + 1}-${baseName}`;
+      const rawRelative = String(presetRelative || (isDirectoryPick ? file.webkitRelativePath : '') || '').replace(/\\/g, '/');
+      const segments = rawRelative.split('/').filter((segment) => segment && segment !== '.' && segment !== '..');
+      const relativePath = segments.length ? segments.join('/') : baseName;
       return { file, relativePath };
     });
-    const upload = { active: true, currentXhr: null, cancelled: false, index: 0, totalBytes: entries.reduce((sum, entry) => sum + entry.file.size, 0), sentBytes: 0 }; tab.upload = upload;
-    const cancelButton = $('[data-upload-cancel]', view); if (cancelButton) cancelButton.onclick = () => { if (tab.upload !== upload) return; upload.cancelled = true; cancelButton.disabled = true; upload.currentXhr?.abort(); };
+    if (!entries.length) { if (input) input.value = ''; return; }
+    // Warn before overwriting existing files/folders in the target directory.
+    if (tab.sftpState && tab.sftpState.path === rootPath && Array.isArray(tab.sftpState.items) && tab.sftpState.items.length) {
+      const existingNames = new Set(tab.sftpState.items.map((item) => item.name));
+      const topNames = [...new Set(entries.map((entry) => entry.relativePath.split('/')[0]).filter(Boolean))];
+      const conflicts = topNames.filter((name) => existingNames.has(name));
+      if (conflicts.length) {
+        const previewList = conflicts.slice(0, 8).join('\n') + (conflicts.length > 8 ? `\n… 其余 ${conflicts.length - 8} 项` : '');
+        const confirmed = await openConfirmDialog({
+          title: '目标目录存在同名项',
+          message: `当前目录（${rootPath}）中已存在 ${conflicts.length} 个同名文件或文件夹，继续上传将覆盖同名文件。`,
+          detail: previewList,
+          confirmLabel: '覆盖并上传',
+          tone: 'warning'
+        });
+        if (!confirmed) { if (input) input.value = ''; return; }
+      }
+    }
+    const upload = { active: true, currentXhr: null, cancelled: false, index: 0, totalBytes: entries.reduce((sum, entry) => sum + entry.file.size, 0), sentBytes: 0, startedAt: Date.now() };
+    tab.upload = upload;
+    const cancelButton = $('[data-upload-cancel]', view);
+    if (cancelButton) cancelButton.onclick = () => { if (tab.upload !== upload) return; upload.cancelled = true; cancelButton.disabled = true; upload.currentXhr?.abort(); };
     const sendNext = () => {
       if (tab.upload !== upload) return;
       if (upload.cancelled) { tab.upload = null; finishUpload(tab, view, input, '上传已取消', 'cancelled'); return; }
-      const entry = entries[upload.index]; if (!entry) { tab.upload = null; finishUpload(tab, view, input, `上传完成（${entries.length} 个文件）`); loadFiles(tab, rootPath); return; }
+      const entry = entries[upload.index];
+      if (!entry) {
+        tab.upload = null;
+        finishUpload(tab, view, input, `上传完成（${entries.length} 个文件）`);
+        if (tab.sftpState?.path === rootPath) loadFiles(tab, rootPath, { pushHistory: false, preserveSelection: true });
+        return;
+      }
       const form = new FormData(); form.append('file', entry.file); form.append('path', rootPath); form.append('relativePath', entry.relativePath);
       const xhr = new XMLHttpRequest(); upload.currentXhr = xhr; xhr.timeout = 0; const fileNumber = upload.index + 1;
       const initialPercent = upload.totalBytes ? Math.min(99, Math.round((upload.sentBytes / upload.totalBytes) * 100)) : 0;
-      setUploadStatus(view, { label: `上传 ${entry.relativePath}`, percent: initialPercent, detail: `${fileNumber} / ${entries.length} · ${formatSize(upload.sentBytes)} / ${formatSize(upload.totalBytes)}`, cancellable: true });
+      setUploadStatus(view, { label: `上传 ${entry.relativePath}`, percent: initialPercent, speed: '', stage: 'uploading', detail: `${fileNumber} / ${entries.length} · ${formatSize(upload.sentBytes)} / ${formatSize(upload.totalBytes)}`, cancellable: true });
       xhr.open('POST', `/api/servers/${tab.serverId}/files/upload`); xhr.withCredentials = true; if (state.csrfToken) xhr.setRequestHeader('X-CSRF-Token', state.csrfToken); xhr.responseType = 'json';
       xhr.upload.onprogress = (event) => {
         if (!event.lengthComputable || tab.upload !== upload) return;
@@ -2902,12 +3503,18 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
         const rawPercent = upload.totalBytes ? Math.round((loaded / upload.totalBytes) * 100) : 0;
         const percent = Math.min(99, rawPercent);
         const transferringRemote = event.total > 0 && event.loaded >= event.total;
+        const elapsedSec = Math.max(0.2, (Date.now() - upload.startedAt) / 1000);
+        const speedBps = loaded / elapsedSec;
+        const etaText = !transferringRemote && speedBps > 0 && upload.totalBytes > loaded ? formatEta((upload.totalBytes - loaded) / speedBps) : '';
+        const speedLabel = !transferringRemote && speedBps > 0 ? `${formatSize(speedBps)}/s` : '';
         setUploadStatus(view, {
           label: transferringRemote ? `写入远端 ${entry.relativePath}` : `上传 ${entry.relativePath}`,
           percent,
+          speed: speedLabel,
+          stage: transferringRemote ? 'writing' : 'uploading',
           detail: transferringRemote
             ? `${fileNumber} / ${entries.length} · 已上传至服务，正在通过 SFTP 写入远端主机…`
-            : `${fileNumber} / ${entries.length} · ${formatSize(loaded)} / ${formatSize(upload.totalBytes)}`,
+            : `${fileNumber} / ${entries.length} · ${formatSize(loaded)} / ${formatSize(upload.totalBytes)}${etaText ? ` · ${etaText}` : ''}`,
           cancellable: true
         });
       };
@@ -2918,6 +3525,8 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
         setUploadStatus(view, {
           label: `写入远端 ${entry.relativePath}`,
           percent,
+          speed: '远端写入',
+          stage: 'writing',
           detail: `${fileNumber} / ${entries.length} · 已上传至服务，正在通过 SFTP 写入远端主机…`,
           cancellable: true
         });
@@ -2946,34 +3555,114 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
     document:'<path d="M6 2.75h7l5 5V21H6a2 2 0 0 1-2-2V4.75a2 2 0 0 1 2-2Z"/><path d="M13 2.75v5h5M8 12h7m-7 3h7m-7 3h4"/>'
   };
   const SFTP_HIDDEN_BADGE = '<circle class="sftp-icon-badge-bg" cx="17.25" cy="17.25" r="5"/><path class="sftp-icon-badge" d="M13.65 17.25s1.3-2 3.6-2 3.6 2 3.6 2-1.3 2-3.6 2-3.6-2-3.6-2Z"/><path class="sftp-icon-badge" d="m14.15 14.15 6.2 6.2"/>';
+  const SFTP_SYMLINK_BADGE = '<circle class="sftp-icon-badge-bg" cx="17.5" cy="17.5" r="4.8"/><path class="sftp-icon-badge" d="M15.4 19.6 19.4 15.6m-3 0h3v3"/>';
+  const SFTP_RASTER_IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'ico', 'bmp', 'avif']);
+  const SFTP_NON_TEXT_EXTS = new Set(['zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'rar', '7z', 'zst', 'pdf', 'xls', 'xlsx', 'ods', 'doc', 'docx', 'odt', 'ppt', 'pptx', 'db', 'sqlite', 'sqlite3', 'mp3', 'wav', 'ogg', 'flac', 'm4a', 'mp4', 'webm', 'mov', 'avi', 'mkv', 'exe', 'dll', 'so', 'dylib', 'bin', 'dmg', 'iso', 'pkg', 'deb', 'rpm', 'woff', 'woff2', 'ttf', 'otf', 'eot', 'class', 'jar', 'pyc', 'wasm', 'tif', 'tiff']);
   function sftpFilePresentation(item) {
-    const name = String(item?.name || ''); const directory = item?.type === 'd'; const hidden = name.startsWith('.');
-    if (directory) return { icon:'directory', kind:hidden ? 'hidden-directory' : 'directory', hidden, directory };
-    if (hidden) return { icon:'file', kind:'hidden-file', hidden, directory };
-    const lower = name.toLowerCase(); const extension = lower.includes('.') ? lower.slice(lower.lastIndexOf('.') + 1) : '';
-    const exact = lower === 'dockerfile' || lower === 'makefile' || lower === 'procfile';
+    const name = String(item?.name || '');
+    const directory = item?.type === 'd';
+    const symlink = item?.type === 'l';
+    const hidden = name.startsWith('.');
+    if (directory) return { icon:'directory', kind:hidden ? 'hidden-directory' : 'directory', hidden, directory, symlink, previewKind:'none' };
+    const lower = name.toLowerCase();
+    const lastDot = lower.lastIndexOf('.');
+    const extension = lastDot > 0 ? lower.slice(lastDot + 1) : '';
+    const exactConfig = ['dockerfile', 'makefile', 'procfile', 'vagrantfile', 'gemfile', 'rakefile', '.env', '.gitignore', '.dockerignore', '.editorconfig', '.npmrc', '.prettierrc', '.eslintrc', '.bashrc', '.zshrc', '.profile', '.bash_profile'].includes(lower) || lower.startsWith('.env.');
     const groups = [
       ['markdown', ['md','markdown','mdx']],
       ['terminal', ['sh','bash','zsh','fish','ps1','bat','cmd']],
-      ['code', ['js','jsx','mjs','cjs','ts','tsx','vue','svelte','html','htm','css','scss','sass','less','py','rb','php','java','c','h','cpp','hpp','cs','go','rs','swift','kt','kts','lua']],
-      ['config', ['json','jsonc','yaml','yml','toml','ini','conf','cfg','xml','lock','properties']],
+      ['code', ['js','jsx','mjs','cjs','ts','tsx','vue','svelte','html','htm','css','scss','sass','less','py','rb','php','java','c','h','cpp','hpp','cs','go','rs','swift','kt','kts','lua','r','dart','ex','exs','zig']],
+      ['config', ['json','jsonc','yaml','yml','toml','ini','conf','cfg','xml','lock','properties','env','service','socket','timer','nginx','htaccess']],
       ['image', ['png','jpg','jpeg','gif','webp','svg','ico','bmp','avif','tif','tiff']],
-      ['archive', ['zip','tar','gz','tgz','bz2','xz','rar','7z']],
+      ['archive', ['zip','tar','gz','tgz','bz2','xz','rar','7z','zst']],
       ['pdf', ['pdf']],
-      ['sheet', ['csv','xls','xlsx','ods']],
+      ['sheet', ['csv','tsv','xls','xlsx','ods']],
       ['database', ['sql','db','sqlite','sqlite3']],
       ['media', ['mp3','wav','ogg','flac','m4a','mp4','webm','mov','avi','mkv']],
-      ['document', ['txt','log','rtf','doc','docx','odt']]
+      ['document', ['txt','log','rtf','doc','docx','odt','out','err','pid']]
     ];
-    const match = groups.find(([, extensions]) => extensions.includes(extension)); const kind = exact ? 'config' : (match?.[0] || 'file');
-    return { icon:kind, kind, hidden, directory };
+    const match = groups.find(([, extensions]) => extensions.includes(extension));
+    const detectedKind = exactConfig ? 'config' : (match?.[0] || (hidden ? 'hidden-file' : 'file'));
+    const icon = detectedKind === 'hidden-file' ? 'file' : detectedKind;
+    const previewKind = SFTP_RASTER_IMAGE_EXTS.has(extension) ? 'image' : (SFTP_NON_TEXT_EXTS.has(extension) ? 'none' : 'text');
+    return { icon, kind: hidden && detectedKind === 'file' ? 'hidden-file' : detectedKind, hidden, directory, symlink, previewKind };
   }
   function sftpFileIcon(presentation) {
-    const body = SFTP_FILE_ICONS[presentation.icon] || SFTP_FILE_ICONS.file; const badge = presentation.hidden ? SFTP_HIDDEN_BADGE : '';
+    const body = SFTP_FILE_ICONS[presentation.icon] || SFTP_FILE_ICONS.file;
+    const badge = presentation.symlink ? SFTP_SYMLINK_BADGE : (presentation.hidden ? SFTP_HIDDEN_BADGE : '');
     return `<span class="sftp-file-icon" aria-hidden="true"><svg viewBox="0 0 24 24">${body}${badge}</svg></span>`;
   }
-  async function downloadFile(tab, remotePath, filename, triggerButton) {
-    if (triggerButton) triggerButton.disabled = true;
+  function sftpSkeletonMarkup(label = '正在加载目录…') {
+    const rows = Array.from({ length: 6 }, (_, idx) => `<div class="sftp-skeleton-row"><span class="sftp-skel-box"></span><span class="sftp-skel-bar" style="width:${42 + ((idx * 13) % 36)}%"></span><span class="sftp-skel-meta"></span><span class="sftp-skel-meta"></span></div>`).join('');
+    return `<div class="sftp-skeleton-wrap" aria-busy="true" aria-label="${escapeHtml(label)}"><div class="sftp-skeleton-label">${escapeHtml(label)}</div>${rows}</div>`;
+  }
+  function formatSftpTime(timestamp) {
+    if (!timestamp) return '—';
+    const date = new Date(timestamp);
+    if (Number.isNaN(date.getTime())) return '—';
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const hhmm = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    const sameYear = date.getFullYear() === now.getFullYear();
+    const sameDay = sameYear && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+    if (sameDay) return `今天 ${hhmm}`;
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    if (date.getFullYear() === yesterday.getFullYear() && date.getMonth() === yesterday.getMonth() && date.getDate() === yesterday.getDate()) {
+      return `昨天 ${hhmm}`;
+    }
+    if (sameYear) return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${hhmm}`;
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${hhmm}`;
+  }
+  function highlightSftpName(name, query) {
+    const text = String(name || '');
+    const q = String(query || '').trim();
+    if (!q) return escapeHtml(text);
+    const idx = text.toLowerCase().indexOf(q.toLowerCase());
+    if (idx < 0) return escapeHtml(text);
+    return `${escapeHtml(text.slice(0, idx))}<mark class="sftp-match">${escapeHtml(text.slice(idx, idx + q.length))}</mark>${escapeHtml(text.slice(idx + q.length))}`;
+  }
+  function renderSftpBreadcrumbs(panel, pathStr) {
+    const container = $('[data-breadcrumbs]', panel);
+    if (!container) return;
+    const normalized = sftpPath(pathStr);
+    const parts = normalized.split('/').filter(Boolean);
+    const crumbs = [`<button type="button" class="sftp-crumb${parts.length === 0 ? ' is-current' : ''}" data-crumb-path="/" title="根目录 /">/</button>`];
+    let acc = '';
+    parts.forEach((part, index) => {
+      acc += `/${part}`;
+      const isLast = index === parts.length - 1;
+      crumbs.push(`<span class="sftp-crumb-sep" aria-hidden="true">›</span><button type="button" class="sftp-crumb${isLast ? ' is-current' : ''}" data-crumb-path="${escapeHtml(acc)}" title="${escapeHtml(acc)}">${escapeHtml(part)}</button>`);
+    });
+    container.innerHTML = crumbs.join('');
+    requestAnimationFrame(() => { container.scrollLeft = container.scrollWidth; });
+  }
+  function syncSftpSortHeaders(panel) {
+    if (!panel) return;
+    panel.querySelectorAll('[data-sort]').forEach((btn) => {
+      const active = btn.dataset.sort === sftpPrefs.sort.key;
+      btn.classList.toggle('is-sorted', active);
+      btn.dataset.dir = active ? sftpPrefs.sort.dir : '';
+      const arrow = $('.sftp-sort-arrow', btn);
+      if (arrow) arrow.textContent = active ? (sftpPrefs.sort.dir === 'asc' ? '▲' : '▼') : '';
+    });
+  }
+  function syncSftpHistoryButtons(tab) {
+    if (!tab?.view || !tab.sftpState) return;
+    const panel = $('.sftp-panel', tab.view);
+    const st = tab.sftpState;
+    const backBtn = $('[data-back]', panel);
+    const forwardBtn = $('[data-forward]', panel);
+    const upBtn = $('[data-up]', panel);
+    if (backBtn) backBtn.disabled = st.historyIndex <= 0;
+    if (forwardBtn) forwardBtn.disabled = st.historyIndex < 0 || st.historyIndex >= st.history.length - 1;
+    if (upBtn) upBtn.disabled = sftpPath(st.path) === '/';
+  }
+  async function downloadFile(tab, remotePath, filename, triggerButton, options = {}) {
+    if (triggerButton) {
+      triggerButton.disabled = true;
+      triggerButton.classList.add('is-busy');
+    }
     const downloadUrl = `/api/servers/${tab.serverId}/files/download?path=${encodeURIComponent(remotePath)}`;
     try {
       // Preflight checks auth, file stat and size limit so errors surface as a
@@ -2993,27 +3682,754 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
-      notify(`开始下载 ${filename}`);
+      if (!options.silentStart) notify(`开始下载 ${filename}`);
     } catch (error) {
       notify(error.message, 'error');
     } finally {
-      if (triggerButton) triggerButton.disabled = false;
+      if (triggerButton) {
+        triggerButton.disabled = false;
+        triggerButton.classList.remove('is-busy');
+      }
     }
   }
-  async function loadFiles(tab, directory) {
-    if (!tab.view) return;
-    const panel = $('.sftp-panel', tab.view); const pathInput = $('.path-input', panel); const files = $('[data-files]', panel); const target = sftpPath(directory);
-    pathInput.value = target; files.innerHTML = '<div class="empty">读取中…</div>';
+  async function renameSftpItem(tab, directory, item) {
+    const currentDir = sftpPath(directory);
+    const oldName = item.name;
+    const nextName = await openInputDialog({
+      title: item.type === 'd' ? '重命名目录' : '重命名文件',
+      message: `原路径：${sftpPath(`${currentDir}/${oldName}`)}`,
+      label: '新名称',
+      value: oldName,
+      placeholder: '输入新的名称',
+      confirmLabel: '保存名称',
+      selectStem: item.type !== 'd',
+      validate: (val) => {
+        if (val === '.' || val === '..' || val.includes('/') || val.includes('\\') || val.includes('\0')) return '名称不能包含斜杠或非法字符';
+        if (val !== oldName && tab.sftpState?.items?.some((entry) => entry.name === val)) return '当前目录已存在同名项';
+        return '';
+      }
+    });
+    if (!nextName || nextName === oldName) return;
+    try {
+      await api(`/api/servers/${tab.serverId}/files/rename`, {
+        method: 'POST',
+        body: JSON.stringify({
+          from: sftpPath(`${currentDir}/${oldName}`),
+          to: sftpPath(`${currentDir}/${nextName}`)
+        })
+      });
+      if (tab.sftpState?.selected?.has(oldName)) {
+        tab.sftpState.selected.delete(oldName);
+        tab.sftpState.selected.add(nextName);
+      }
+      notify(`已重命名为 ${nextName}`);
+      loadFiles(tab, currentDir, { pushHistory: false, preserveSelection: true });
+    } catch (error) {
+      notify(error.message, 'error');
+    }
+  }
+  async function deleteSftpItems(tab, directory, items) {
+    const list = Array.isArray(items) ? items : [items];
+    if (!list.length) return;
+    const currentDir = sftpPath(directory);
+    const dirCount = list.filter((entry) => entry.type === 'd').length;
+    const single = list.length === 1 ? list[0] : null;
+    const title = single ? (single.type === 'd' ? '删除目录？' : '删除文件？') : `删除选中的 ${list.length} 个项目？`;
+    const message = single
+      ? (single.type === 'd'
+        ? `确认永久删除目录「${single.name}」吗？Linux 主机将递归清空并删除该目录内的全部文件，此操作无法撤销。`
+        : `确认永久删除文件「${single.name}」吗？此操作无法撤销。`)
+      : `确认永久删除以下 ${list.length} 个项目吗？${dirCount ? `其中包含 ${dirCount} 个目录（目录内所有内容将一并删除）。` : ''}此操作无法撤销。`;
+    const detail = list.slice(0, 10).map((entry) => `${entry.type === 'd' ? '[目录] ' : ''}${sftpPath(`${currentDir}/${entry.name}`)}`).join('\n')
+      + (list.length > 10 ? `\n… 其余 ${list.length - 10} 项` : '');
+    const confirmed = await openConfirmDialog({
+      title,
+      message,
+      detail,
+      confirmLabel: '确认删除',
+      tone: 'danger'
+    });
+    if (!confirmed) return;
+    let deleted = 0;
+    const failed = [];
+    for (const entry of list) {
+      try {
+        await api(`/api/servers/${tab.serverId}/files?path=${encodeURIComponent(sftpPath(`${currentDir}/${entry.name}`))}`, { method: 'DELETE' });
+        tab.sftpState?.selected?.delete(entry.name);
+        deleted += 1;
+      } catch (error) {
+        failed.push(`${entry.name}: ${error.message}`);
+      }
+    }
+    if (failed.length) {
+      notify(`已删除 ${deleted} 项，${failed.length} 项失败：${failed[0]}`, 'error');
+    } else {
+      notify(single ? `已删除 ${single.name}` : `已删除 ${deleted} 个项目`);
+    }
+    loadFiles(tab, currentDir, { pushHistory: false, preserveSelection: true });
+  }
+  function openNewFileDialog(tab, directory) {
+    const currentDir = sftpPath(directory);
+    const previousFocus = document.activeElement;
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+    backdrop.innerHTML = `<div class="modal sftp-newfile-modal" role="dialog" aria-modal="true"><div class="modal-head"><h3>新建文本文件</h3><button type="button" class="icon-btn" data-close aria-label="关闭">×</button></div><form data-newfile-form><div class="modal-body dialog-body"><p class="dialog-message">保存位置：<code>${escapeHtml(currentDir)}</code></p><div class="field"><label>文件名称</label><input name="name" placeholder="例如：docker-compose.yml、.env、notes.txt" autocomplete="off" spellcheck="false" required /></div><div class="field"><label>初始内容 <small>（可留空创建空白文件）</small></label><textarea name="content" class="sftp-code-textarea" rows="8" placeholder="可在此直接输入文件内容，按 Ctrl/Cmd+S 快速保存…" spellcheck="false"></textarea></div><div class="error" data-newfile-error role="alert"></div></div><div class="modal-actions"><button type="button" class="secondary" data-close>取消</button><button type="submit" class="primary" data-newfile-submit>创建并保存</button></div></form></div>`;
+    const form = $('[data-newfile-form]', backdrop);
+    const nameInput = $('[name="name"]', form);
+    const contentInput = $('[name="content"]', form);
+    const errorBox = $('[data-newfile-error]', form);
+    const submitBtn = $('[data-newfile-submit]', form);
+    const close = () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      backdrop.remove();
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
+    };
+    const onKeyDown = (event) => {
+      const modals = document.querySelectorAll('.modal-backdrop');
+      if (modals[modals.length - 1] !== backdrop) return;
+      if (event.key === 'Escape') { event.preventDefault(); close(); }
+      else if ((event.ctrlKey || event.metaKey) && String(event.key || '').toLowerCase() === 's') {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+    };
+    backdrop.querySelectorAll('[data-close]').forEach((btn) => { btn.onclick = close; });
+    backdrop.onclick = (event) => { if (event.target === backdrop) close(); };
+    contentInput.onkeydown = (event) => {
+      if (event.key === 'Tab') {
+        event.preventDefault();
+        const start = contentInput.selectionStart;
+        const end = contentInput.selectionEnd;
+        contentInput.value = `${contentInput.value.slice(0, start)}  ${contentInput.value.slice(end)}`;
+        contentInput.selectionStart = contentInput.selectionEnd = start + 2;
+      }
+    };
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      errorBox.textContent = '';
+      const name = String(nameInput.value || '').trim();
+      if (!name || name === '.' || name === '..' || name.includes('/') || name.includes('\\') || name.includes('\0')) {
+        errorBox.textContent = '文件名无效，不能包含斜杠或非法字符';
+        nameInput.focus();
+        return;
+      }
+      if (tab.sftpState?.path === currentDir && tab.sftpState.items.some((entry) => entry.name === name)) {
+        const overwrite = await openConfirmDialog({ title: '覆盖同名文件？', message: `目录中已存在 ${name}，是否覆盖原文件内容？`, confirmLabel: '覆盖保存', tone: 'warning' });
+        if (!overwrite) return;
+      }
+      submitBtn.disabled = true;
+      submitBtn.textContent = '正在保存…';
+      try {
+        await uploadSingleTextFile(tab, currentDir, name, contentInput.value);
+        close();
+        notify(`已创建文件 ${name}`);
+        loadFiles(tab, currentDir, { pushHistory: false });
+      } catch (error) {
+        errorBox.textContent = error.message || '创建文件失败';
+        submitBtn.disabled = false;
+        submitBtn.textContent = '创建并保存';
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    document.body.appendChild(backdrop);
+    nameInput.focus();
+  }
+  const SFTP_TEXT_PREVIEW_LIMIT = 512 * 1024;
+  const SFTP_IMAGE_PREVIEW_LIMIT = 6 * 1024 * 1024;
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('图片读取失败'));
+      reader.readAsDataURL(blob);
+    });
+  }
+  async function openSftpPreviewModal(tab, item, remotePath) {
+    const presentation = sftpFilePresentation(item);
+    const parentDir = remotePath.split('/').slice(0, -1).join('/') || '/';
+    const downloadUrl = `/api/servers/${tab.serverId}/files/download?path=${encodeURIComponent(remotePath)}`;
+    const previousFocus = document.activeElement;
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+    backdrop.innerHTML = `<div class="modal sftp-preview-modal" role="dialog" aria-modal="true"><div class="modal-head sftp-preview-head"><div class="sftp-preview-title">${sftpFileIcon(presentation)}<div class="sftp-preview-title-text"><h3 title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</h3><small title="${escapeHtml(remotePath)}">${escapeHtml(remotePath)}</small></div></div><div class="sftp-preview-head-actions"><button type="button" class="secondary sftp-preview-btn hidden" data-preview-wrap>自动换行</button><button type="button" class="secondary sftp-preview-btn hidden" data-preview-copy>复制内容</button><button type="button" class="secondary sftp-preview-btn hidden" data-preview-edit>编辑</button><button type="button" class="secondary sftp-preview-btn" data-preview-download>下载</button><button type="button" class="icon-btn" data-close aria-label="关闭">×</button></div></div><div class="modal-body sftp-preview-body" data-preview-body><div class="sftp-preview-state">正在读取文件…</div></div><div class="modal-actions sftp-preview-foot" data-preview-foot><span class="sftp-preview-meta" data-preview-meta>${escapeHtml(formatSize(item.size))}${item.modifyTime ? ` · ${escapeHtml(new Date(item.modifyTime).toLocaleString())}` : ''}${item.permissions ? ` · ${escapeHtml(item.permissions)}` : ''}</span><div class="sftp-preview-edit-actions hidden" data-edit-actions><button type="button" class="secondary" data-edit-cancel>取消编辑</button><button type="button" class="primary" data-edit-save>保存修改 (Ctrl+S)</button></div></div></div>`;
+    const bodyEl = $('[data-preview-body]', backdrop);
+    const metaEl = $('[data-preview-meta]', backdrop);
+    const wrapBtn = $('[data-preview-wrap]', backdrop);
+    const copyBtn = $('[data-preview-copy]', backdrop);
+    const editBtn = $('[data-preview-edit]', backdrop);
+    const downloadBtn = $('[data-preview-download]', backdrop);
+    const editActions = $('[data-edit-actions]', backdrop);
+    const editCancelBtn = $('[data-edit-cancel]', backdrop);
+    const editSaveBtn = $('[data-edit-save]', backdrop);
+    let currentText = '';
+    let isEditing = false;
+    let isDirty = false;
+    let wrapped = false;
+    let saving = false;
+    const renderCodeViewer = (text) => {
+      const lines = text.split('\n');
+      const lineNumbers = lines.map((_, idx) => `<span>${idx + 1}</span>`).join('');
+      bodyEl.innerHTML = `<div class="sftp-code-viewer${wrapped ? ' is-wrapped' : ''}"><div class="sftp-code-gutter" aria-hidden="true">${lineNumbers}</div><pre class="sftp-code-content">${escapeHtml(text || '')}</pre></div>`;
+      metaEl.textContent = `${lines.length} 行 · ${formatSize(new Blob([text]).size)}${item.permissions ? ` · ${item.permissions}` : ''}`;
+    };
+    const enterEditMode = () => {
+      isEditing = true;
+      isDirty = false;
+      editBtn.classList.add('hidden');
+      wrapBtn.classList.add('hidden');
+      editActions.classList.remove('hidden');
+      bodyEl.innerHTML = `<textarea class="sftp-code-editor" data-preview-editor spellcheck="false"></textarea>`;
+      const editor = $('[data-preview-editor]', bodyEl);
+      editor.value = currentText;
+      const updateEditorMeta = () => {
+        const lineCount = editor.value.split('\n').length;
+        metaEl.textContent = `编辑中${isDirty ? '（未保存）' : ''} · ${lineCount} 行 · ${editor.value.length} 字符`;
+      };
+      updateEditorMeta();
+      editor.oninput = () => { isDirty = editor.value !== currentText; updateEditorMeta(); };
+      editor.onkeydown = (event) => {
+        if (event.key === 'Tab') {
+          event.preventDefault();
+          const start = editor.selectionStart;
+          const end = editor.selectionEnd;
+          editor.value = `${editor.value.slice(0, start)}  ${editor.value.slice(end)}`;
+          editor.selectionStart = editor.selectionEnd = start + 2;
+          isDirty = editor.value !== currentText;
+          updateEditorMeta();
+        }
+      };
+      editor.focus();
+    };
+    const saveEdit = async () => {
+      if (!isEditing || saving) return;
+      const editor = $('[data-preview-editor]', bodyEl);
+      if (!editor) return;
+      saving = true;
+      editSaveBtn.disabled = true;
+      editSaveBtn.textContent = '正在保存…';
+      try {
+        await uploadSingleTextFile(tab, parentDir, item.name, editor.value);
+        currentText = editor.value;
+        isEditing = false;
+        isDirty = false;
+        editActions.classList.add('hidden');
+        editBtn.classList.remove('hidden');
+        wrapBtn.classList.remove('hidden');
+        renderCodeViewer(currentText);
+        notify(`已保存 ${item.name}`);
+        if (tab.sftpState?.path === parentDir) loadFiles(tab, parentDir, { pushHistory: false, preserveSelection: true });
+      } catch (error) {
+        notify(error.message || '保存失败', 'error');
+      } finally {
+        saving = false;
+        editSaveBtn.disabled = false;
+        editSaveBtn.textContent = '保存修改 (Ctrl+S)';
+      }
+    };
+    const close = async (force = false) => {
+      if (!force && isEditing && isDirty) {
+        const discard = await openConfirmDialog({ title: '放弃未保存的修改？', message: `文件「${item.name}」有尚未保存的更改，确认关闭吗？`, confirmLabel: '放弃修改', tone: 'warning' });
+        if (!discard) return;
+      }
+      document.removeEventListener('keydown', onKeyDown, true);
+      backdrop.remove();
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
+    };
+    const onKeyDown = (event) => {
+      const modals = document.querySelectorAll('.modal-backdrop');
+      if (modals[modals.length - 1] !== backdrop) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        void close(false);
+      } else if (isEditing && (event.ctrlKey || event.metaKey) && String(event.key || '').toLowerCase() === 's') {
+        event.preventDefault();
+        void saveEdit();
+      }
+    };
+    backdrop.querySelectorAll('[data-close]').forEach((btn) => { btn.onclick = () => { void close(false); }; });
+    backdrop.onclick = (event) => { if (event.target === backdrop) void close(false); };
+    downloadBtn.onclick = () => downloadFile(tab, remotePath, item.name, downloadBtn);
+    wrapBtn.onclick = () => {
+      wrapped = !wrapped;
+      wrapBtn.classList.toggle('is-active', wrapped);
+      $('.sftp-code-viewer', bodyEl)?.classList.toggle('is-wrapped', wrapped);
+    };
+    copyBtn.onclick = () => copyText(isEditing ? ($('[data-preview-editor]', bodyEl)?.value ?? currentText) : currentText, '文件内容已复制');
+    editBtn.onclick = () => enterEditMode();
+    editCancelBtn.onclick = async () => {
+      if (isDirty) {
+        const discard = await openConfirmDialog({ title: '取消编辑？', message: '未保存的更改将被丢弃。', confirmLabel: '放弃修改', tone: 'warning' });
+        if (!discard) return;
+      }
+      isEditing = false;
+      isDirty = false;
+      editActions.classList.add('hidden');
+      editBtn.classList.remove('hidden');
+      wrapBtn.classList.remove('hidden');
+      renderCodeViewer(currentText);
+    };
+    editSaveBtn.onclick = () => { void saveEdit(); };
+    document.addEventListener('keydown', onKeyDown, true);
+    document.body.appendChild(backdrop);
+
+    const renderUnsupported = (reason) => {
+      bodyEl.innerHTML = `<div class="sftp-preview-empty">${sftpFileIcon(presentation)}<strong>${escapeHtml(item.name)}</strong><p>${escapeHtml(reason)}</p><button type="button" class="primary" data-inline-download>下载到本地查看</button></div>`;
+      $('[data-inline-download]', bodyEl).onclick = (e) => downloadFile(tab, remotePath, item.name, e.currentTarget);
+    };
+    try {
+      const checkRes = await fetch(`${downloadUrl}&check=1`, { credentials: 'same-origin' });
+      if (!checkRes.ok) {
+        let body = {};
+        try { body = await checkRes.json(); } catch { /* empty */ }
+        if (checkRes.status === 401) clearClientSession();
+        throw new Error(body.error || '无法读取文件信息');
+      }
+      const info = await checkRes.json();
+      const fileSize = Number(info.size ?? item.size ?? 0);
+      if (presentation.previewKind === 'image') {
+        if (fileSize > SFTP_IMAGE_PREVIEW_LIMIT) {
+          renderUnsupported(`图片大小为 ${formatSize(fileSize)}，超过 ${formatSize(SFTP_IMAGE_PREVIEW_LIMIT)} 在线预览限制，请直接下载查看。`);
+          return;
+        }
+        const fileRes = await fetch(downloadUrl, { credentials: 'same-origin' });
+        if (!fileRes.ok) throw new Error('图片加载失败');
+        const blob = await fileRes.blob();
+        const dataUrl = await blobToDataUrl(blob);
+        if (!backdrop.isConnected) return;
+        bodyEl.innerHTML = `<div class="sftp-image-stage"><img src="${dataUrl}" alt="${escapeHtml(item.name)}" /></div>`;
+        const img = $('img', bodyEl);
+        img.onload = () => {
+          metaEl.textContent = `${img.naturalWidth} × ${img.naturalHeight} px · ${formatSize(fileSize)}${item.modifyTime ? ` · ${new Date(item.modifyTime).toLocaleString()}` : ''}`;
+        };
+        img.onclick = () => img.classList.toggle('is-actual');
+        img.title = '点击切换适应窗口 / 原始尺寸';
+        return;
+      }
+      if (presentation.previewKind === 'none') {
+        renderUnsupported(`此类型文件（${formatSize(fileSize)}）暂不支持在线文本预览，可直接下载到本地打开。`);
+        return;
+      }
+      if (fileSize > SFTP_TEXT_PREVIEW_LIMIT) {
+        renderUnsupported(`文件大小为 ${formatSize(fileSize)}，超过 ${formatSize(SFTP_TEXT_PREVIEW_LIMIT)} 在线预览上限，请下载到本地查看。`);
+        return;
+      }
+      const fileRes = await fetch(downloadUrl, { credentials: 'same-origin' });
+      if (!fileRes.ok) throw new Error('文件内容读取失败');
+      const buffer = await fileRes.arrayBuffer();
+      if (!backdrop.isConnected) return;
+      const sample = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 8192));
+      for (let i = 0; i < sample.length; i += 1) {
+        if (sample[i] === 0) {
+          renderUnsupported(`检测到二进制内容（${formatSize(fileSize)}），为避免乱码损坏文件，请直接下载到本地查看。`);
+          return;
+        }
+      }
+      currentText = new TextDecoder('utf-8', { fatal: false }).decode(buffer);
+      wrapBtn.classList.remove('hidden');
+      copyBtn.classList.remove('hidden');
+      editBtn.classList.remove('hidden');
+      renderCodeViewer(currentText);
+    } catch (error) {
+      if (!backdrop.isConnected) return;
+      bodyEl.innerHTML = `<div class="sftp-preview-empty"><p class="danger">${escapeHtml(error.message || '读取失败')}</p></div>`;
+    }
+  }
+  let activeSftpMenu = null;
+  function dismissSftpContextMenu() {
+    if (!activeSftpMenu) return;
+    document.removeEventListener('pointerdown', activeSftpMenu.onOutside, true);
+    document.removeEventListener('keydown', activeSftpMenu.onKeyDown, true);
+    activeSftpMenu.node.remove();
+    activeSftpMenu = null;
+  }
+  function openSftpItemMenu(tab, directory, item, anchorEl, clientPoint = null) {
+    dismissSftpContextMenu();
+    const currentDir = sftpPath(directory);
+    const remotePath = sftpPath(`${currentDir}/${item.name}`);
+    const presentation = sftpFilePresentation(item);
+    const dir = presentation.directory;
+    const menu = document.createElement('div');
+    menu.className = 'tab-context-menu sftp-context-menu';
+    menu.setAttribute('role', 'menu');
+    const itemsHtml = [
+      dir
+        ? `<button type="button" data-sftp-menu="open"><span>打开目录</span><small>进入 ${escapeHtml(item.name)}</small></button>`
+        : (presentation.symlink
+          ? `<button type="button" data-sftp-menu="symlink"><span>打开 / 预览</span><small>尝试进入目录或预览文件</small></button>`
+          : `<button type="button" data-sftp-menu="preview"><span>${presentation.previewKind === 'text' ? '预览 / 编辑' : '查看详情'}</span><small>${presentation.previewKind === 'text' ? '在线查看或修改文本' : '查看文件信息与预览'}</small></button>`),
+      !dir ? `<button type="button" data-sftp-menu="download"><span>下载文件</span><small>${escapeHtml(formatSize(item.size))}</small></button>` : '',
+      `<button type="button" data-sftp-menu="rename"><span>重命名</span><small>修改文件或目录名</small></button>`,
+      `<button type="button" data-sftp-menu="copy"><span>复制完整路径</span><small>${escapeHtml(remotePath)}</small></button>`,
+      `<div class="tab-menu-divider"></div>`,
+      `<button type="button" class="danger" data-sftp-menu="delete"><span>删除</span><small>${dir ? '递归删除目录及内容' : '永久删除此文件'}</small></button>`
+    ].filter(Boolean).join('');
+    menu.innerHTML = itemsHtml;
+    document.body.appendChild(menu);
+    const rect = anchorEl?.getBoundingClientRect?.();
+    const menuRect = menu.getBoundingClientRect();
+    let left = clientPoint ? clientPoint.x : (rect ? rect.right - menuRect.width : 16);
+    let top = clientPoint ? clientPoint.y : (rect ? rect.bottom + 6 : 16);
+    left = Math.max(8, Math.min(left, window.innerWidth - menuRect.width - 8));
+    if (top + menuRect.height > window.innerHeight - 8) {
+      top = Math.max(8, (clientPoint ? clientPoint.y : (rect ? rect.top - 6 : window.innerHeight - 8)) - menuRect.height);
+    }
+    menu.style.left = `${left}px`;
+    menu.style.top = `${top}px`;
+    menu.querySelectorAll('[data-sftp-menu]').forEach((btn) => {
+      btn.onclick = () => {
+        const action = btn.dataset.sftpMenu;
+        dismissSftpContextMenu();
+        if (action === 'open') loadFiles(tab, remotePath);
+        else if (action === 'symlink') void tryOpenSftpSymlink(tab, item, remotePath);
+        else if (action === 'preview') void openSftpPreviewModal(tab, item, remotePath);
+        else if (action === 'download') void downloadFile(tab, remotePath, item.name);
+        else if (action === 'rename') void renameSftpItem(tab, currentDir, item);
+        else if (action === 'copy') void copyText(remotePath, '完整路径已复制');
+        else if (action === 'delete') void deleteSftpItems(tab, currentDir, [item]);
+      };
+    });
+    const onOutside = (event) => { if (!menu.contains(event.target)) dismissSftpContextMenu(); };
+    const onKeyDown = (event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); dismissSftpContextMenu(); } };
+    document.addEventListener('pointerdown', onOutside, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    activeSftpMenu = { node: menu, onOutside, onKeyDown };
+  }
+  async function tryOpenSftpSymlink(tab, item, remotePath) {
+    try {
+      await api(`/api/servers/${tab.serverId}/files?path=${encodeURIComponent(remotePath)}`);
+      loadFiles(tab, remotePath);
+    } catch {
+      void openSftpPreviewModal(tab, item, remotePath);
+    }
+  }
+  function compareSftpItems(a, b) {
+    const dirA = a.type === 'd' ? 0 : 1;
+    const dirB = b.type === 'd' ? 0 : 1;
+    if (dirA !== dirB) return dirA - dirB;
+    const factor = sftpPrefs.sort.dir === 'desc' ? -1 : 1;
+    if (sftpPrefs.sort.key === 'size') {
+      const diff = Number(a.size || 0) - Number(b.size || 0);
+      if (diff !== 0) return diff * factor;
+    } else if (sftpPrefs.sort.key === 'modifyTime') {
+      const diff = Number(a.modifyTime || 0) - Number(b.modifyTime || 0);
+      if (diff !== 0) return diff * factor;
+    }
+    const nameDiff = SFTP_NAME_COLLATOR ? SFTP_NAME_COLLATOR.compare(String(a.name || ''), String(b.name || '')) : String(a.name || '').localeCompare(String(b.name || ''));
+    return sftpPrefs.sort.key === 'name' ? nameDiff * factor : nameDiff;
+  }
+  function renderSftpFiles(tab) {
+    if (!tab?.view || !tab.sftpState) return;
+    const panel = $('.sftp-panel', tab.view);
+    const filesEl = $('[data-files]', panel);
+    const batchBar = $('[data-batch-bar]', panel);
+    const batchSummary = $('[data-batch-summary]', panel);
+    const selectAllInput = $('[data-select-all]', panel);
+    const statsEl = $('[data-sftp-stats]', panel);
+    const st = tab.sftpState;
+    const target = sftpPath(st.path || '/');
+    const query = String(st.filter || '').trim().toLowerCase();
+    const allItems = Array.isArray(st.items) ? st.items : [];
+    const hiddenTotal = allItems.filter((item) => String(item.name || '').startsWith('.')).length;
+    const filtered = allItems
+      .filter((item) => sftpPrefs.showHidden || !String(item.name || '').startsWith('.'))
+      .filter((item) => !query || String(item.name || '').toLowerCase().includes(query))
+      .sort(compareSftpItems);
+    st.visibleItems = filtered;
+    if (st.focusIndex >= filtered.length) st.focusIndex = filtered.length - 1;
+
+    // Update batch selection bar & select-all checkbox state.
+    const selectedVisibleCount = filtered.filter((item) => st.selected.has(item.name)).length;
+    if (selectAllInput) {
+      selectAllInput.disabled = filtered.length === 0;
+      selectAllInput.checked = filtered.length > 0 && selectedVisibleCount === filtered.length;
+      selectAllInput.indeterminate = selectedVisibleCount > 0 && selectedVisibleCount < filtered.length;
+    }
+    const selectedItems = allItems.filter((item) => st.selected.has(item.name));
+    if (batchBar) {
+      batchBar.classList.toggle('hidden', selectedItems.length === 0);
+      if (selectedItems.length && batchSummary) {
+        const selectedFiles = selectedItems.filter((item) => item.type !== 'd');
+        const selectedBytes = selectedFiles.reduce((sum, item) => sum + Number(item.size || 0), 0);
+        batchSummary.textContent = `已选 ${selectedItems.length} 项${selectedFiles.length ? ` · ${selectedFiles.length} 个文件（${formatSize(selectedBytes)}）` : ''}`;
+      }
+    }
+
+    // Update footer summary stats.
+    if (statsEl) {
+      const dirCount = allItems.filter((item) => item.type === 'd').length;
+      const fileItems = allItems.filter((item) => item.type !== 'd');
+      const totalBytes = fileItems.reduce((sum, item) => sum + Number(item.size || 0), 0);
+      const parts = [];
+      if (query) parts.push(`筛选命中 ${filtered.length} / ${allItems.length} 项`);
+      else parts.push(`${dirCount} 个文件夹 · ${fileItems.length} 个文件${fileItems.length ? ` · ${formatSize(totalBytes)}` : ''}`);
+      if (!sftpPrefs.showHidden && hiddenTotal > 0) parts.push(`已隐藏 ${hiddenTotal} 个点文件`);
+      statsEl.textContent = parts.join(' · ');
+    }
+
+    const rowHtml = [];
+    if (target !== '/' && !query) {
+      const parentPath = target.split('/').slice(0, -1).join('/') || '/';
+      rowHtml.push(`<div class="file-row file-row-parent" data-parent-row title="返回上一级目录：${escapeHtml(parentPath)}"><span class="sftp-check-cell"></span><span class="file-name is-directory">${sftpFileIcon({ icon:'directory', kind:'directory', hidden:false, directory:true, symlink:false })}<span class="file-name-label">..</span><span class="sftp-parent-hint">返回上一级</span></span><span class="file-col-perm"></span><span class="file-meta align-right file-col-size">—</span><span class="file-meta file-col-time"></span><span class="file-actions"></span></div>`);
+    }
+    filtered.forEach((item, index) => {
+      const presentation = sftpFilePresentation(item);
+      const dir = presentation.directory;
+      const sizeText = dir ? '—' : formatSize(item.size);
+      const relTime = formatSftpTime(item.modifyTime);
+      const fullTime = item.modifyTime ? new Date(item.modifyTime).toLocaleString() : '';
+      const rawName = String(item.name || '');
+      const nameEsc = escapeHtml(rawName);
+      const nameMarkup = highlightSftpName(rawName, st.filter);
+      const checked = st.selected.has(rawName);
+      const focused = st.focusIndex === index;
+      const perm = escapeHtml(item.permissions || '—');
+      const mobileSub = `${dir ? '文件夹' : sizeText}${relTime !== '—' ? ` · ${relTime}` : ''}${item.permissions ? ` · ${item.permissions}` : ''}`;
+      const previewBtn = !dir && presentation.previewKind !== 'none'
+        ? `<button type="button" class="sftp-act-btn" data-preview="${nameEsc}" title="${presentation.previewKind === 'text' ? '预览 / 编辑' : '预览图片'} ${nameEsc}" aria-label="预览 ${nameEsc}">${SFTP_UI_ICONS.eye}</button>`
+        : '';
+      const downloadBtn = !dir
+        ? `<button type="button" class="sftp-act-btn sftp-act-primary" data-download="${nameEsc}" title="下载 ${nameEsc}" aria-label="下载 ${nameEsc}">${SFTP_UI_ICONS.download}</button>`
+        : '';
+      rowHtml.push(`<div class="file-row file-kind-${presentation.kind}${presentation.hidden ? ' is-hidden' : ''}${checked ? ' is-selected' : ''}${focused ? ' is-focused' : ''}" data-row-index="${index}" data-item-name="${nameEsc}"><label class="sftp-check-cell"><input type="checkbox" data-row-check="${nameEsc}" ${checked ? 'checked' : ''} aria-label="选择 ${nameEsc}" /></label><div class="file-name-cell"><span class="file-name${dir || presentation.symlink ? ' is-directory' : ''}" data-file="${nameEsc}" data-dir="${dir}" data-symlink="${presentation.symlink}" title="${dir ? '打开目录：' : ''}${nameEsc}">${sftpFileIcon(presentation)}<span class="file-name-text"><span class="file-name-label">${nameMarkup}${presentation.symlink ? '<em class="sftp-symlink-tag">链接</em>' : ''}</span><span class="file-mobile-meta">${escapeHtml(mobileSub)}</span></span></span></div><span class="file-meta file-col-perm" title="POSIX 权限">${perm}</span><span class="file-meta align-right file-col-size">${escapeHtml(sizeText)}</span><span class="file-meta file-col-time" title="${escapeHtml(fullTime)}">${escapeHtml(relTime)}</span><span class="file-actions">${previewBtn}${downloadBtn}<button type="button" class="sftp-act-btn sftp-act-desktop" data-rename="${nameEsc}" title="重命名 ${nameEsc}" aria-label="重命名 ${nameEsc}">${SFTP_UI_ICONS.edit}</button><button type="button" class="sftp-act-btn sftp-act-desktop" data-copy-item="${nameEsc}" title="复制路径" aria-label="复制 ${nameEsc} 的路径">${SFTP_UI_ICONS.copy}</button><button type="button" class="sftp-act-btn sftp-act-desktop danger" data-delete="${nameEsc}" title="删除 ${nameEsc}" aria-label="删除 ${nameEsc}">${SFTP_UI_ICONS.trash}</button><button type="button" class="sftp-act-btn sftp-act-more" data-more="${nameEsc}" title="更多操作" aria-label="更多操作">${SFTP_UI_ICONS.more}</button></span></div>`);
+    });
+
+    if (!filtered.length) {
+      if (query) {
+        rowHtml.push(`<div class="sftp-empty-card"><strong>未找到匹配「${escapeHtml(st.filter)}」的文件</strong><p>可以尝试调整关键词，或清空当前目录筛选。</p><button type="button" class="secondary" data-empty-clear-filter>清空筛选</button></div>`);
+      } else if (!sftpPrefs.showHidden && hiddenTotal > 0) {
+        rowHtml.push(`<div class="sftp-empty-card"><strong>此目录仅包含 ${hiddenTotal} 个隐藏项</strong><p>当前已关闭显示以 “.” 开头的隐藏文件。</p><button type="button" class="secondary" data-empty-show-hidden>显示隐藏项</button></div>`);
+      } else {
+        rowHtml.push(`<div class="sftp-empty-card"><strong>目录为空</strong><p>将文件或文件夹拖拽到此处即可上传，也可以点击上方新建目录或文件。</p></div>`);
+      }
+    }
+    filesEl.innerHTML = rowHtml.join('');
+
+    const itemByName = new Map(filtered.map((item) => [item.name, item]));
+    const parentRow = $('[data-parent-row]', filesEl);
+    if (parentRow) {
+      parentRow.onclick = () => loadFiles(tab, target.split('/').slice(0, -1).join('/') || '/');
+    }
+    const clearFilterEmptyBtn = $('[data-empty-clear-filter]', filesEl);
+    if (clearFilterEmptyBtn) {
+      clearFilterEmptyBtn.onclick = () => {
+        const filterInput = $('[data-filter]', panel);
+        if (filterInput) filterInput.value = '';
+        $('[data-filter-clear]', panel)?.classList.add('hidden');
+        st.filter = '';
+        renderSftpFiles(tab);
+      };
+    }
+    const showHiddenEmptyBtn = $('[data-empty-show-hidden]', filesEl);
+    if (showHiddenEmptyBtn) {
+      showHiddenEmptyBtn.onclick = () => {
+        sftpPrefs.showHidden = true;
+        saveSftpPrefs();
+        const hiddenBtn = $('[data-toggle-hidden]', panel);
+        if (hiddenBtn) {
+          hiddenBtn.setAttribute('aria-pressed', 'true');
+          hiddenBtn.classList.add('is-active');
+          hiddenBtn.innerHTML = `${SFTP_UI_ICONS.eye}<span>隐藏项</span>`;
+        }
+        renderSftpFiles(tab);
+      };
+    }
+
+    filesEl.querySelectorAll('.file-row[data-item-name]').forEach((row) => {
+      const name = row.dataset.itemName;
+      const rowIndex = Number(row.dataset.rowIndex);
+      const item = itemByName.get(name);
+      if (!item) return;
+      row.onclick = (event) => {
+        if (event.target.closest('button, input, label, [data-file]')) return;
+        st.focusIndex = rowIndex;
+        if (event.shiftKey && st.anchorName) {
+          const anchorIdx = filtered.findIndex((entry) => entry.name === st.anchorName);
+          if (anchorIdx >= 0) {
+            const [start, end] = anchorIdx < rowIndex ? [anchorIdx, rowIndex] : [rowIndex, anchorIdx];
+            for (let i = start; i <= end; i += 1) st.selected.add(filtered[i].name);
+            renderSftpFiles(tab);
+            return;
+          }
+        }
+        st.anchorName = name;
+        filesEl.querySelectorAll('.file-row.is-focused').forEach((n) => n.classList.remove('is-focused'));
+        row.classList.add('is-focused');
+      };
+      row.ondblclick = (event) => {
+        if (event.target.closest('button, input, label')) return;
+        const remotePath = sftpPath(`${target}/${name}`);
+        if (item.type === 'd') loadFiles(tab, remotePath);
+        else if (item.type === 'l') void tryOpenSftpSymlink(tab, item, remotePath);
+        else void openSftpPreviewModal(tab, item, remotePath);
+      };
+      row.oncontextmenu = (event) => {
+        event.preventDefault();
+        openSftpItemMenu(tab, target, item, row, { x: event.clientX, y: event.clientY });
+      };
+    });
+
+    filesEl.querySelectorAll('[data-row-check]').forEach((checkbox) => {
+      checkbox.onclick = (event) => {
+        event.stopPropagation();
+        const name = checkbox.dataset.rowCheck;
+        const idx = filtered.findIndex((entry) => entry.name === name);
+        if (event.shiftKey && st.anchorName && idx >= 0) {
+          const anchorIdx = filtered.findIndex((entry) => entry.name === st.anchorName);
+          if (anchorIdx >= 0) {
+            const [start, end] = anchorIdx < idx ? [anchorIdx, idx] : [idx, anchorIdx];
+            for (let i = start; i <= end; i += 1) {
+              if (checkbox.checked) st.selected.add(filtered[i].name);
+              else st.selected.delete(filtered[i].name);
+            }
+            renderSftpFiles(tab);
+            return;
+          }
+        }
+        st.anchorName = name;
+        if (checkbox.checked) st.selected.add(name);
+        else st.selected.delete(name);
+        renderSftpFiles(tab);
+      };
+    });
+
+    filesEl.querySelectorAll('[data-file]').forEach((node) => {
+      node.onclick = (event) => {
+        event.stopPropagation();
+        const name = node.dataset.file;
+        const item = itemByName.get(name);
+        if (!item) return;
+        const remotePath = sftpPath(`${target}/${name}`);
+        if (item.type === 'd') {
+          loadFiles(tab, remotePath);
+        } else if (item.type === 'l') {
+          void tryOpenSftpSymlink(tab, item, remotePath);
+        } else {
+          void openSftpPreviewModal(tab, item, remotePath);
+        }
+      };
+    });
+    filesEl.querySelectorAll('[data-preview]').forEach((node) => {
+      node.onclick = (event) => {
+        event.stopPropagation();
+        const item = itemByName.get(node.dataset.preview);
+        if (item) void openSftpPreviewModal(tab, item, sftpPath(`${target}/${item.name}`));
+      };
+    });
+    filesEl.querySelectorAll('[data-download]').forEach((node) => {
+      node.onclick = (event) => {
+        event.stopPropagation();
+        void downloadFile(tab, sftpPath(`${target}/${node.dataset.download}`), node.dataset.download, node);
+      };
+    });
+    filesEl.querySelectorAll('[data-rename]').forEach((node) => {
+      node.onclick = (event) => {
+        event.stopPropagation();
+        const item = itemByName.get(node.dataset.rename);
+        if (item) void renameSftpItem(tab, target, item);
+      };
+    });
+    filesEl.querySelectorAll('[data-copy-item]').forEach((node) => {
+      node.onclick = (event) => {
+        event.stopPropagation();
+        void copyText(sftpPath(`${target}/${node.dataset.copyItem}`), '完整路径已复制');
+      };
+    });
+    filesEl.querySelectorAll('[data-delete]').forEach((node) => {
+      node.onclick = (event) => {
+        event.stopPropagation();
+        const item = itemByName.get(node.dataset.delete);
+        if (item) void deleteSftpItems(tab, target, [item]);
+      };
+    });
+    filesEl.querySelectorAll('[data-more]').forEach((node) => {
+      node.onclick = (event) => {
+        event.stopPropagation();
+        const item = itemByName.get(node.dataset.more);
+        if (item) openSftpItemMenu(tab, target, item, node);
+      };
+    });
+  }
+  async function loadFiles(tab, directory, options = {}) {
+    if (!tab?.view) return;
+    const panel = $('.sftp-panel', tab.view);
+    const pathInput = $('.path-input', panel);
+    const filesEl = $('[data-files]', panel);
+    const loadingBar = $('[data-sftp-loading]', panel);
+    const refreshBtn = $('[data-refresh]', panel);
+    const target = sftpPath(directory);
+    if (!tab.sftpState) {
+      tab.sftpState = { path: '/', lastTerminalCwd: '', initialized: false, items: [], visibleItems: [], filter: '', selected: new Set(), anchorName: '', focusIndex: -1, history: [], historyIndex: -1, loadSeq: 0, loading: false, error: '' };
+    }
+    const st = tab.sftpState;
+    const previousPath = st.path;
+    const switchingDir = !st.initialized || previousPath !== target;
+    const seq = ++st.loadSeq;
+    st.loading = true;
+    st.error = '';
+    dismissSftpContextMenu();
+    if (pathInput) pathInput.value = target;
+    renderSftpBreadcrumbs(panel, target);
+    loadingBar?.classList.add('is-active');
+    refreshBtn?.classList.add('is-spinning');
+    if (switchingDir) {
+      st.filter = '';
+      const filterInput = $('[data-filter]', panel);
+      if (filterInput) filterInput.value = '';
+      $('[data-filter-clear]', panel)?.classList.add('hidden');
+      st.selected.clear();
+      st.anchorName = '';
+      st.focusIndex = -1;
+      filesEl.innerHTML = sftpSkeletonMarkup(`正在读取 ${target}…`);
+    }
     try {
       const result = await api(`/api/servers/${tab.serverId}/files?path=${encodeURIComponent(target)}`);
-      files.innerHTML = result.items.map((item) => {
-        const presentation = sftpFilePresentation(item); const dir = presentation.directory; const size = dir ? '—' : formatSize(item.size); const name = escapeHtml(item.name);
-        return `<div class="file-row file-kind-${presentation.kind}${presentation.hidden ? ' is-hidden' : ''}"><span class="file-name${dir ? ' is-directory' : ''}" data-file="${name}" data-dir="${dir}" title="${dir ? '打开目录：' : ''}${name}">${sftpFileIcon(presentation)}<span class="file-name-label">${name}</span></span><span class="file-meta">${size}</span><span class="file-meta">${new Date(item.modifyTime || Date.now()).toLocaleString()}</span><span class="file-actions">${!dir ? `<button data-download="${name}" title="下载 ${name}" aria-label="下载 ${name}">↓</button>` : ''}<button data-delete="${name}" title="删除 ${name}" aria-label="删除 ${name}">×</button></span></div>`;
-      }).join('') || '<div class="empty">目录为空</div>';
-      files.querySelectorAll('[data-file]').forEach((node) => node.onclick = () => node.dataset.dir === 'true' && loadFiles(tab, sftpPath(`${target}/${node.dataset.file}`)));
-      files.querySelectorAll('[data-download]').forEach((node) => node.onclick = () => downloadFile(tab, sftpPath(`${target}/${node.dataset.download}`), node.dataset.download, node));
-      files.querySelectorAll('[data-delete]').forEach((node) => node.onclick = async () => { if (!confirm(`删除 ${node.dataset.delete}？`)) return; try { await api(`/api/servers/${tab.serverId}/files?path=${encodeURIComponent(sftpPath(`${target}/${node.dataset.delete}`))}`, { method:'DELETE' }); loadFiles(tab, target); } catch (e) { notify(e.message, 'error'); } });
-    } catch (e) { files.innerHTML = `<div class="empty danger">${escapeHtml(e.message)}</div>`; }
+      if (seq !== st.loadSeq || !tab.view?.isConnected) return;
+      const resolvedPath = sftpPath(result.path || target);
+      st.path = resolvedPath;
+      st.initialized = true;
+      st.items = Array.isArray(result.items) ? result.items : [];
+      if (!options.preserveSelection) {
+        st.selected.clear();
+      } else {
+        const validNames = new Set(st.items.map((item) => item.name));
+        [...st.selected].forEach((name) => { if (!validNames.has(name)) st.selected.delete(name); });
+      }
+      if (options.pushHistory !== false) {
+        if (st.historyIndex < 0 || st.history[st.historyIndex] !== resolvedPath) {
+          st.history = st.history.slice(0, st.historyIndex + 1);
+          st.history.push(resolvedPath);
+          if (st.history.length > 50) st.history.shift();
+          st.historyIndex = st.history.length - 1;
+        }
+      }
+      if (pathInput) pathInput.value = resolvedPath;
+      renderSftpBreadcrumbs(panel, resolvedPath);
+      syncSftpHistoryButtons(tab);
+      syncSftpCwdIndicator(tab);
+      syncSftpSortHeaders(panel);
+      renderSftpFiles(tab);
+      if (switchingDir) {
+        const listEl = $('[data-file-list]', panel);
+        if (listEl) listEl.scrollTop = 0;
+      }
+    } catch (error) {
+      if (seq !== st.loadSeq || !tab.view?.isConnected) return;
+      st.error = error.message || '目录读取失败';
+      const parentPath = target === '/' ? '/' : target.split('/').slice(0, -1).join('/') || '/';
+      filesEl.innerHTML = `<div class="sftp-empty-card is-error"><strong>无法读取目录</strong><p>${escapeHtml(st.error)}</p><div class="sftp-empty-actions"><button type="button" class="secondary" data-error-retry>重试</button>${target !== '/' ? `<button type="button" class="secondary" data-error-parent>返回上一级</button>` : ''}<button type="button" class="secondary" data-error-root>回到根目录</button></div></div>`;
+      $('[data-error-retry]', filesEl)?.addEventListener('click', () => loadFiles(tab, target, { pushHistory: false }));
+      $('[data-error-parent]', filesEl)?.addEventListener('click', () => loadFiles(tab, parentPath));
+      $('[data-error-root]', filesEl)?.addEventListener('click', () => loadFiles(tab, '/'));
+      syncSftpHistoryButtons(tab);
+      const statsEl = $('[data-sftp-stats]', panel);
+      if (statsEl) statsEl.textContent = '目录读取失败';
+    } finally {
+      if (seq === st.loadSeq) {
+        st.loading = false;
+        loadingBar?.classList.remove('is-active');
+        refreshBtn?.classList.remove('is-spinning');
+      }
+    }
   }
   function formatSize(size) { if (!size) return '0 B'; const units=['B','KB','MB','GB','TB']; let n=size, i=0; while(n>=1024&&i<units.length-1){n/=1024;i++;} return `${n.toFixed(i?1:0)} ${units[i]}`; }
   function renderUserHeader() { const name = $('#user-name'); const avatar = $('#user-menu-btn'); if (name) name.textContent = state.user?.username || ''; if (avatar) avatar.innerHTML = avatarMarkup(); applyUserPreferences(); }
@@ -3717,9 +5133,91 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
   }
   window.addEventListener('orientationchange', () => { setTimeout(syncMobileViewport, 120); setTimeout(syncMobileViewport, 320); });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && state.sidebarOpen && isMobileLayout()) setSidebarVisible(false);
+    if (event.key === 'Escape' && state.sidebarOpen && isMobileLayout()) { setSidebarVisible(false); return; }
+    // SFTP keyboard navigation & shortcuts (never hijack keystrokes meant for modals or split-view terminal).
+    if (document.querySelector('.modal-backdrop') || activeSftpMenu) return;
+    const activeTab = state.activeTab ? state.tabs.get(state.activeTab) : null;
+    if (!activeTab?.sftp || !activeTab.view) return;
+    const panel = $('.sftp-panel', activeTab.view);
+    if (!panel || panel.classList.contains('hidden')) return;
+    const targetEl = event.target instanceof Element ? event.target : null;
+    const inSftp = Boolean(targetEl && panel.contains(targetEl));
+    const inSplit = activeTab.view.classList.contains('sftp-split');
+    const inTerminal = Boolean(targetEl && targetEl.closest('.terminal, .xterm'));
+    if (inSplit && !inSftp) return;
+    if (inTerminal) return;
+    const inField = Boolean(targetEl && targetEl.matches('input, textarea, select, [contenteditable="true"]'));
+    const keyLower = String(event.key || '').toLowerCase();
+    const mod = event.ctrlKey || event.metaKey;
+    if (mod && keyLower === 'l') {
+      event.preventDefault();
+      activeTab.setSftpPathEditing?.(true);
+      return;
+    }
+    if ((mod && keyLower === 'f') || (!inField && !mod && !event.altKey && event.key === '/')) {
+      event.preventDefault();
+      const filterInput = $('[data-filter]', panel);
+      filterInput?.focus();
+      filterInput?.select();
+      return;
+    }
+    if (inField) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (activeTab.sftpState?.selected?.size) {
+        activeTab.sftpState.selected.clear();
+        renderSftpFiles(activeTab);
+      } else {
+        activeTab.closeSftp?.();
+      }
+      return;
+    }
+    if (event.altKey && event.key === 'ArrowLeft') {
+      event.preventDefault();
+      $('[data-back]', panel)?.click();
+      return;
+    }
+    if (event.altKey && event.key === 'ArrowRight') {
+      event.preventDefault();
+      $('[data-forward]', panel)?.click();
+      return;
+    }
+    if (event.key === 'Backspace') {
+      event.preventDefault();
+      $('[data-up]', panel)?.click();
+      return;
+    }
+    const visible = activeTab.sftpState?.visibleItems || [];
+    if (!visible.length) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const st = activeTab.sftpState;
+      const delta = event.key === 'ArrowDown' ? 1 : -1;
+      const next = st.focusIndex < 0 ? (delta > 0 ? 0 : visible.length - 1) : Math.max(0, Math.min(visible.length - 1, st.focusIndex + delta));
+      st.focusIndex = next;
+      const rows = panel.querySelectorAll('.file-row[data-item-name]');
+      rows.forEach((n, i) => n.classList.toggle('is-focused', i === next));
+      rows[next]?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    if (event.key === 'Enter' && activeTab.sftpState.focusIndex >= 0) {
+      const item = visible[activeTab.sftpState.focusIndex];
+      if (!item) return;
+      event.preventDefault();
+      const remotePath = sftpPath(`${activeTab.sftpState.path}/${item.name}`);
+      if (item.type === 'd') loadFiles(activeTab, remotePath);
+      else if (item.type === 'l') void tryOpenSftpSymlink(activeTab, item, remotePath);
+      else void openSftpPreviewModal(activeTab, item, remotePath);
+      return;
+    }
+    if (event.key === 'F2' && activeTab.sftpState.focusIndex >= 0) {
+      const item = visible[activeTab.sftpState.focusIndex];
+      if (!item) return;
+      event.preventDefault();
+      void renameSftpItem(activeTab, activeTab.sftpState.path, item);
+    }
   });
-  window.addEventListener('resize', () => { syncMobileViewport(); dismissTabContextMenu(); dismissServerPicker(); updateTabOverflowControls(); if (tabDrag) { const wasDragging = tabDrag.dragging; stopTabDrag(); if (wasDragging) renderTabs(); } });
+  window.addEventListener('resize', () => { syncMobileViewport(); dismissTabContextMenu(); dismissSftpContextMenu(); dismissServerPicker(); updateTabOverflowControls(); syncAllOpenSftpLayouts(); if (tabDrag) { const wasDragging = tabDrag.dragging; stopTabDrag(); if (wasDragging) renderTabs(); } });
   // Double-click a server item to edit it.
   document.addEventListener('dblclick', (event) => { const item = event.target.closest('[data-server]'); if (!item) return; const server = state.servers.find((entry) => entry.id === item.dataset.server); if (server) openServerModal(server); });
   function resumeSessions() {

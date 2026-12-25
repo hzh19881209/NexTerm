@@ -1912,3 +1912,78 @@ test('frontend forwards onBinary raw mouse bytes, enables macOptionClickForcesSe
   assert.equal(ctx.isMouseReportInput('a'), false);
   assert.equal(ctx.isMouseReportInput('\x1b[A'), false);
 });
+
+test('upgraded SFTP panel UX contracts, POSIX permission formatting, sorting and CSP-safe preview', () => {
+  const appSourceText = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  const cssText = fs.readFileSync(path.join(__dirname, '../public/styles.css'), 'utf8');
+  const htmlText = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
+  const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+
+  // 1) Server formats full 9-char POSIX permissions, guards root rename, and supports 0-byte upload
+  const permStart = serverSource.indexOf('function formatSftpPermissions(');
+  const permEnd = serverSource.indexOf("app.get('/api/servers/:id/files'");
+  assert.ok(permStart >= 0 && permEnd > permStart);
+  const permCtx = vm.createContext({});
+  vm.runInContext(serverSource.slice(permStart, permEnd), permCtx);
+  assert.equal(permCtx.formatSftpPermissions({ rights: { user: 'rwx', group: 'r-x', other: 'r--' } }), 'rwxr-xr--');
+  assert.equal(permCtx.formatSftpPermissions({ rights: { user: 'rw', group: 'r', other: '' } }), 'rw-r-----');
+  assert.equal(permCtx.formatSftpPermissions({}), '');
+  assert.match(serverSource, /不能重命名根目录/);
+  assert.match(serverSource, /req\.file\.size === 0/);
+
+  // 2) Frontend SFTP panel exposes breadcrumbs, history nav, cwd sync, split layout, filter, hidden toggle,
+  //    batch actions, drag-and-drop overlay, new file, rename, preview/edit modal, and avoids native prompt/confirm
+  const wireStart = appSourceText.indexOf('  function wireSftpPanel(');
+  const wireEnd = appSourceText.indexOf('  function createTabState(');
+  const wireCode = appSourceText.slice(wireStart, wireEnd);
+  assert.doesNotMatch(wireCode, /\bprompt\(/, 'SFTP mkdir must use custom input dialog instead of browser prompt()');
+  const loadStart = appSourceText.indexOf('  async function loadFiles(');
+  const loadEnd = appSourceText.indexOf('  function formatSize(');
+  const loadCode = appSourceText.slice(loadStart, loadEnd);
+  assert.doesNotMatch(loadCode, /\bconfirm\(/, 'SFTP delete must use custom confirm dialog instead of browser confirm()');
+
+  for (const attr of ['data-breadcrumbs', 'data-back', 'data-forward', 'data-sync-cwd', 'data-sftp-layout', 'data-filter', 'data-toggle-hidden', 'data-mkfile', 'data-batch-bar', 'data-drop-overlay', 'data-sftp-resizer']) {
+    assert.ok(appSourceText.includes(attr), `SFTP markup/wiring missing ${attr}`);
+  }
+  assert.match(appSourceText, /function openInputDialog\(/);
+  assert.match(appSourceText, /function openNewFileDialog\(/);
+  assert.match(appSourceText, /async function openSftpPreviewModal\(/);
+  assert.match(appSourceText, /async function renameSftpItem\(/);
+  assert.match(appSourceText, /async function deleteSftpItems\(/);
+  assert.match(appSourceText, /readAsDataURL/, 'Image preview must use data URL to comply with img-src self data: CSP');
+  assert.doesNotMatch(appSourceText, /URL\.createObjectURL/, 'Must not create blob: img URLs blocked by CSP');
+
+  // 3) Unit-test sftpFilePresentation & compareSftpItems in isolation
+  const presStart = appSourceText.indexOf('  const SFTP_RASTER_IMAGE_EXTS =');
+  const presEnd = appSourceText.indexOf('  function sftpFileIcon(');
+  const cmpStart = appSourceText.indexOf('  function compareSftpItems(');
+  const cmpEnd = appSourceText.indexOf('  function renderSftpFiles(');
+  const sftpCtx = vm.createContext({
+    Intl,
+    SFTP_NAME_COLLATOR: new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' }),
+    sftpPrefs: { sort: { key: 'name', dir: 'asc' } }
+  });
+  vm.runInContext(appSourceText.slice(presStart, presEnd), sftpCtx);
+  vm.runInContext(appSourceText.slice(cmpStart, cmpEnd), sftpCtx);
+
+  assert.equal(sftpCtx.sftpFilePresentation({ name: 'photo.png', type: '-' }).previewKind, 'image');
+  assert.equal(sftpCtx.sftpFilePresentation({ name: 'icon.svg', type: '-' }).previewKind, 'text', 'SVG must preview as text/source, never inline HTML');
+  assert.equal(sftpCtx.sftpFilePresentation({ name: '.env.local', type: '-' }).kind, 'config');
+  assert.equal(sftpCtx.sftpFilePresentation({ name: '.env.local', type: '-' }).hidden, true);
+  assert.equal(sftpCtx.sftpFilePresentation({ name: 'archive.tar.gz', type: '-' }).previewKind, 'none');
+  assert.equal(sftpCtx.sftpFilePresentation({ name: 'current', type: 'l' }).symlink, true);
+
+  const sorted = [
+    { name: 'file10.txt', type: '-', size: 20, modifyTime: 200 },
+    { name: 'file2.txt', type: '-', size: 10, modifyTime: 100 },
+    { name: 'zeta', type: 'd', size: 0, modifyTime: 300 },
+    { name: 'alpha', type: 'd', size: 0, modifyTime: 50 }
+  ].sort((a, b) => sftpCtx.compareSftpItems(a, b));
+  assert.deepEqual(sorted.map((x) => x.name), ['alpha', 'zeta', 'file2.txt', 'file10.txt']);
+
+  // 4) Split-view CSS & cache-busting query match CLIENT_BUILD_TAG
+  assert.match(cssText, /\.session\.sftp-open\.sftp-split/);
+  assert.match(cssText, /\.sftp-drop-overlay/);
+  assert.match(htmlText, /\/styles\.css\?v=nexterm-evolution-61-sftp-ux-upgrade/);
+  assert.match(htmlText, /\/app\.js\?v=nexterm-evolution-61-sftp-ux-upgrade/);
+});

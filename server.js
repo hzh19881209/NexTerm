@@ -1941,13 +1941,33 @@ function withSftp(server, action) {
     try { return await run(); } finally { await client.end().catch(() => {}); }
   })();
 }
+function formatSftpPermissions(item) {
+  const rights = item && item.rights;
+  if (!rights) return '';
+  const user = String(rights.user || '');
+  const group = String(rights.group || '');
+  const other = String(rights.other || '');
+  if (!user && !group && !other) return '';
+  return `${user.padEnd(3, '-')}${group.padEnd(3, '-')}${other.padEnd(3, '-')}`;
+}
 app.get('/api/servers/:id/files', auth, passwordChanged, async (req, res) => {
   const server = serverOr404(req, res); if (!server) return;
   try {
     const directory = sftpPath(req.query.path || '/');
     if (windowsSftpEnabled(server)) windowsSftpResolve(server, directory);
     const items = await withSftp(server, (sftp) => sftp.list(directory));
-    res.json({ path: directory, items: items.map((item) => ({ name: item.name, type: item.type, size: item.size, modifyTime: item.modifyTime, permissions: item.rights && item.rights.user ? item.rights.user : '' })) });
+    res.json({
+      path: directory,
+      items: items.map((item) => ({
+        name: item.name,
+        type: item.type,
+        size: item.size,
+        modifyTime: item.modifyTime,
+        permissions: formatSftpPermissions(item),
+        owner: item.owner ?? '',
+        group: item.group ?? ''
+      }))
+    });
   } catch (error) { res.status(400).json({ error: error.message || '目录读取失败' }); }
 });
 app.post('/api/servers/:id/files/mkdir', auth, csrf, passwordChanged, async (req, res) => {
@@ -1968,6 +1988,8 @@ app.post('/api/servers/:id/files/rename', auth, csrf, passwordChanged, async (re
   const server = serverOr404(req, res); if (!server) return;
   try {
     const from = sftpPath(req.body.from); const to = sftpPath(req.body.to);
+    if (from === '/' || to === '/') throw new Error('不能重命名根目录');
+    if (from === to) return res.json({ ok: true });
     if (windowsSftpEnabled(server)) { windowsSftpResolve(server, from); windowsSftpResolve(server, to); }
     await withSftp(server, (sftp) => sftp.rename(from, to));
     auditEvent('sftp.rename', req, req.account, '已重命名远程文件', { serverId:server.id, from, to });
@@ -2011,7 +2033,9 @@ app.post('/api/servers/:id/files/upload', auth, csrf, passwordChanged, sftpUploa
     await withSftp(server, async (sftp) => {
       const parent = path.posix.dirname(remote);
       if (parent !== root) await sftp.mkdir(parent, true);
-      if (typeof sftp.fastPut === 'function') {
+      if (req.file.size === 0) {
+        await sftp.put(Buffer.alloc(0), remote);
+      } else if (typeof sftp.fastPut === 'function') {
         await sftp.fastPut(req.file.path, remote, { concurrency: 16, chunkSize: 32768 });
       } else {
         const stream = fs.createReadStream(req.file.path);
