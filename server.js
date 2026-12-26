@@ -971,7 +971,7 @@ function approvalPromptText({ server, tabName, screen, block, note, editDetails,
   ].filter(Boolean).join('\n');
 }
 function publicUser(user) {
-  return { id: user.id, username: user.username, role: user.role || 'admin', mustChangePassword: Boolean(user.mustChangePassword), avatar: typeof user.avatar === 'string' ? user.avatar : '', preferences: userPreferences(user.preferences, user), approvalModels: approvalModels(user).map(publicApprovalModel), lastLoginAt: user.lastLoginAt || '', lastLoginIp: user.lastLoginIp || '' };
+  return { id: user.id, username: user.username, role: user.role || 'admin', mustChangePassword: Boolean(user.mustChangePassword), totpEnabled: Boolean(user.totpEnabled), avatar: typeof user.avatar === 'string' ? user.avatar : '', preferences: userPreferences(user.preferences, user), approvalModels: approvalModels(user).map(publicApprovalModel), lastLoginAt: user.lastLoginAt || '', lastLoginIp: user.lastLoginIp || '' };
 }
 function pruneSessions() {
   const timestamp = Date.now(); const oldLength = sessions.length;
@@ -1524,7 +1524,10 @@ app.post('/api/auth/logout', auth, csrf, (req, res) => {
 app.put('/api/auth/profile', auth, csrf, passwordChanged, (req, res) => {
   try {
     if (req.body.avatar !== undefined) req.account.avatar = cleanAvatar(req.body.avatar);
-    if (req.body.preferences !== undefined) req.account.preferences = userPreferences(req.body.preferences, req.account);
+    if (req.body.preferences !== undefined) {
+      const incoming = req.body.preferences && typeof req.body.preferences === 'object' ? req.body.preferences : {};
+      req.account.preferences = userPreferences({ ...(req.account.preferences || {}), ...incoming }, req.account);
+    }
     writeJson(usersFile, users); auditEvent('profile.updated', req, req.account, '个人设置已更新'); res.json(authenticatedResponse(req.account, req.session));
   } catch (error) { res.status(400).json({ error: error.message || '个人设置保存失败' }); }
 });

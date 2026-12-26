@@ -56,6 +56,13 @@
   const ICONS = { sftp:'<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5h6l2 2h9v9.5a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2V8.5a2 2 0 0 1 2-2Z"/><path d="M8 14h8m-3-3 3 3-3 3"/></svg>', reconnect:'<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5"/><path d="M18.2 17.2A8 8 0 1 1 20 12"/></svg>',
   desktop:'<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M9 20h6m-3-3.5V20"/></svg>',
     about:'<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M12 10.6v6"/><path d="M12 7.3h.01"/></svg>',
+    evolution:'<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.2c0 3.7 10 3.7 10 7.8s-10 4.1-10 7.8"/><path d="M17 4.2c0 3.7-10 3.7-10 7.8s10 4.1 10 7.8"/><path d="M8.6 6.8h6.8M9.4 12h5.2M8.6 17.2h6.8"/></svg>',
+    approval:'<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.6 3 6.2 13.2h5.8L10.8 21l7.4-10.2h-5.8L13.6 3Z"/></svg>',
+    security:'<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.4 5.2 6.2v5.4c0 4.7 2.9 7.8 6.8 9 3.9-1.2 6.8-4.3 6.8-9V6.2L12 3.4Z"/><path d="m9.2 12.1 2 2 3.8-4"/></svg>',
+    password:'<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8.6" cy="12" r="3.6"/><path d="M12.2 12H20M17 12v2.8M19.8 12v2"/></svg>',
+    camera:'<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 8.5h3l1.6-2h5.8l1.6 2h3a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18v-8a1.5 1.5 0 0 1 1.5-1.5Z"/><circle cx="12" cy="13.5" r="3.2"/></svg>',
+    chevronDown:'<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6.5 9.5 5.5 5.5 5.5-5.5"/></svg>',
+    chevronRight:'<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6.5 5.5 5.5-5.5 5.5"/></svg>',
     settings:'<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.02 13.7A8.2 8.2 0 0 1 20.02 10.3L18.26 10.67A6.4 6.4 0 0 1 17.37 8.51L18.88 7.53A8.2 8.2 0 0 1 16.47 5.12L15.49 6.63A6.4 6.4 0 0 1 13.33 5.74L13.7 3.98A8.2 8.2 0 0 1 10.3 3.98L10.67 5.74A6.4 6.4 0 0 1 8.51 6.63L7.53 5.12A8.2 8.2 0 0 1 5.12 7.53L6.63 8.51A6.4 6.4 0 0 1 5.74 10.67L3.98 10.3A8.2 8.2 0 0 1 3.98 13.7L5.74 13.33A6.4 6.4 0 0 1 6.63 15.49L5.12 16.47A8.2 8.2 0 0 1 7.53 18.88L8.51 17.37A6.4 6.4 0 0 1 10.67 18.26L10.3 20.02A8.2 8.2 0 0 1 13.7 20.02L13.33 18.26A6.4 6.4 0 0 1 15.49 17.37L16.47 18.88A8.2 8.2 0 0 1 18.88 16.47A8.2 8.2 0 0 1 20.02 13.7Z"/><circle cx="12" cy="12" r="2.8"/></svg>',
     logout:'<svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4.5h3.2a1.8 1.8 0 0 1 1.8 1.8v11.4a1.8 1.8 0 0 1-1.8 1.8h-3.2"/><path d="M10 8.5 6 12l4 3.5"/><path d="M6.4 12h8.4"/></svg>' };
   const SERVER_OS_OPTIONS = [
@@ -141,7 +148,7 @@
   function serverOsIcon(server) { const os = detectServerOs(server); return `<svg class="server-os-svg os-${os}" viewBox="0 0 24 24" aria-hidden="true">${SERVER_OS_ICONS[os] || SERVER_OS_ICONS.unknown}</svg>`; }
   const brandMark = (className = '') => `<span class="brand-mark${className ? ` ${className}` : ''}" aria-hidden="true"><span class="nx-logo-frame"><span class="nx-logo-sheen"></span></span><span class="nx-logo-aura"></span><span class="nx-logo-stage"><span class="nx-logo-orbit"></span><span class="nx-cube nx-cube-outer"><i class="nx-face nx-f-front"></i><i class="nx-face nx-f-back"></i><i class="nx-face nx-f-right"></i><i class="nx-face nx-f-left"></i><i class="nx-face nx-f-top"></i><i class="nx-face nx-f-bottom"></i><span class="nx-cube nx-cube-inner"><i class="nx-core-face nx-f-front"></i><i class="nx-core-face nx-f-back"></i><i class="nx-core-face nx-f-right"></i><i class="nx-core-face nx-f-left"></i><i class="nx-core-face nx-f-top"></i><i class="nx-core-face nx-f-bottom"></i></span></span></span></span>`;
   localStorage.removeItem(TOKEN_STORAGE_KEY); localStorage.removeItem(LEGACY_TOKEN_STORAGE_KEY);
-  const state = { csrfToken:'', user:null, previousLogin:null, servers:[], serverStatuses:new Map(), serverStatusTimer:null, serverStatusRefreshing:false, tabs:new Map(), activeTab:null, sidebarOpen:false, sidebarCollapsed:localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1', cwdPollTimer:null, systemStatusTimer:null, systemStatus:null, collapsedServerGroups:new Set(), takenOverTabs:new Set() };
+  const state = { csrfToken:'', user:null, previousLogin:null, servers:[], serverStatuses:new Map(), serverStatusTimer:null, serverStatusRefreshing:false, tabs:new Map(), activeTab:null, sidebarOpen:false, sidebarCollapsed:localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1', cwdPollTimer:null, systemStatusTimer:null, systemStatus:null, collapsedServerGroups:new Set(), takenOverTabs:new Set(), evolutionSummary:{ pending:0, fixed:0, total:0, fetchedAt:0 }, userMenuOpen:false, userMenuCleanup:null, quickPrefSaveTimer:null };
   try {
     const savedGroups = JSON.parse(localStorage.getItem(SERVER_GROUPS_STORAGE_KEY) || '[]');
     if (Array.isArray(savedGroups)) state.collapsedServerGroups = new Set(savedGroups.map((group) => String(group)));
@@ -207,7 +214,7 @@
     const style = serverColor ? ` style="--connection-color:${serverColor}"` : '';
     return `<svg class="connection-icon ${connected ? 'connected' : 'disconnected'}${attention ? ' attention' : ''}${auto ? ' auto' : ''}${serverColor ? ' has-server-color' : ''}"${style} viewBox="0 0 24 24" role="img" aria-label="${auto ? '自动审批已开启（点击关闭）' : '点击开启自动审批'}"><path class="connection-bolt" d="M13.7 2.5 5.4 13.3h6.2l-1.3 8.2 8.3-11h-6.2l1.3-8Z"/>${connected ? '' : '<path class="connection-slash" d="M4.5 4.5 19.5 19.5"/>'}</svg>`;
   };
-  const CLIENT_BUILD_TAG = 'nexterm-evolution-62-3d-brand-icon';
+  const CLIENT_BUILD_TAG = 'nexterm-evolution-63-avatar-menu-ux';
   const NEXTERM_ICON_URL = `/nexterm.svg?v=${CLIENT_BUILD_TAG}`;
   const notify = (message, type = 'info') => {
     const toast = document.createElement('div');
@@ -1155,8 +1162,22 @@
     state.tabs.forEach((tab) => connectTab(tab));
     activateTab(state.activeTab); updateTabNames(); persistSessions();
   }
-  function clearClientSession() { state.csrfToken = ''; state.user = null; if (state.cwdPollTimer) clearInterval(state.cwdPollTimer); if (state.systemStatusTimer) clearInterval(state.systemStatusTimer); if (state.serverStatusTimer) clearInterval(state.serverStatusTimer); state.cwdPollTimer = null; state.systemStatusTimer = null; state.serverStatusTimer = null; state.systemStatus = null; state.serverStatuses.clear(); state.serverStatusRefreshing = false; state.takenOverTabs.clear(); document.querySelector('[data-takeover-dialog]')?.remove(); localStorage.removeItem(SESSION_STORAGE_KEY); localStorage.removeItem(LEGACY_SESSION_STORAGE_KEY); state.tabs.forEach((tab) => { tab.manualClose = true; if (tab.kind === 'vnc') disposeVnc(tab); else disposeTerminal(tab); tab.upload?.currentXhr?.abort(); if (tab.attentionTimer) clearTimeout(tab.attentionTimer); if (tab.approvalStatusTimer) clearTimeout(tab.approvalStatusTimer); resolveCwdRequests(tab); tab.ws?.close(); }); state.tabs.clear(); state.activeTab = null; renderLogin(); }
+  function clearClientSession() { if (state.userMenuCleanup) { state.userMenuCleanup(); state.userMenuCleanup = null; } state.userMenuOpen = false; if (state.quickPrefSaveTimer) { clearTimeout(state.quickPrefSaveTimer); state.quickPrefSaveTimer = null; } state.evolutionSummary = { pending:0, fixed:0, total:0, fetchedAt:0 }; state.csrfToken = ''; state.user = null; if (state.cwdPollTimer) clearInterval(state.cwdPollTimer); if (state.systemStatusTimer) clearInterval(state.systemStatusTimer); if (state.serverStatusTimer) clearInterval(state.serverStatusTimer); state.cwdPollTimer = null; state.systemStatusTimer = null; state.serverStatusTimer = null; state.systemStatus = null; state.serverStatuses.clear(); state.serverStatusRefreshing = false; state.takenOverTabs.clear(); document.querySelector('[data-takeover-dialog]')?.remove(); localStorage.removeItem(SESSION_STORAGE_KEY); localStorage.removeItem(LEGACY_SESSION_STORAGE_KEY); state.tabs.forEach((tab) => { tab.manualClose = true; if (tab.kind === 'vnc') disposeVnc(tab); else disposeTerminal(tab); tab.upload?.currentXhr?.abort(); if (tab.attentionTimer) clearTimeout(tab.attentionTimer); if (tab.approvalStatusTimer) clearTimeout(tab.approvalStatusTimer); resolveCwdRequests(tab); tab.ws?.close(); }); state.tabs.clear(); state.activeTab = null; renderLogin(); }
   async function logout() { try { if (state.csrfToken) await api('/api/auth/logout', { method:'POST', body:'{}' }); } catch { /* clear local state even if the session already expired */ } finally { clearClientSession(); } }
+  async function requestLogout() {
+    if (state.tabs.size > 0) {
+      const confirmed = await openConfirmDialog({
+        title: '退出当前登录？',
+        message: '退出登录会注销当前浏览器会话，并关闭由本会话保持的活跃终端连接。',
+        meta: `当前有 ${state.tabs.size} 个打开的终端标签`,
+        confirmLabel: '确认退出',
+        cancelLabel: '继续工作',
+        tone: 'danger'
+      });
+      if (!confirmed) return;
+    }
+    await logout();
+  }
   function renderLogin() {
     app.innerHTML = `<div class="login-shell"><form class="login-card" id="login-form"><div class="brand">${brandMark('login-brand-mark')}<div><h1>NexTerm</h1><small>Web SSH workspace</small></div></div><div class="field"><label>用户名</label><input name="username" autocomplete="username" autofocus required /></div><div class="field"><label>密码</label><input name="password" type="password" autocomplete="current-password" required /></div><div class="field"><label>动态验证码 <small>已信任的设备可留空</small></label><input name="otp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" placeholder="FreeOTP 生成的 6 位验证码" /></div><label class="remember-device"><input name="rememberDevice" type="checkbox" /><span><strong>记住此设备</strong><small>本次 MFA 验证成功后，30 天内登录无需再次输入动态验证码。</small></span></label><div class="error" id="login-error" role="alert" aria-live="polite"></div><button class="primary" type="submit">登录</button></form></div>`;
     $('#login-form').addEventListener('submit', async (event) => { event.preventDefault(); const form = new FormData(event.currentTarget); const error = $('#login-error'); const otp = $('#login-form [name="otp"]'); error.textContent = ''; try { const result = await api('/api/auth/login', { method:'POST', body: JSON.stringify({ username: form.get('username'), password: form.get('password'), otp: form.get('otp'), rememberDevice: form.get('rememberDevice') === 'on' }) }); state.previousLogin = result.previousLogin || null; if (result.user.mustChangePassword) renderChangePassword(); else await loadWorkspace(); } catch (e) { error.textContent = e.message; if (e.code === 'TOTP_REQUIRED' || e.code === 'TOTP_INVALID') { otp?.focus(); otp?.select(); } } });
@@ -1177,6 +1198,7 @@
       if (label) label.textContent = `${percent.toFixed(0)}%`; if (bar) bar.style.width = `${percent}%`;
     });
     const version = $('[data-host-version]'); if (version) version.textContent = String(status.version || '未知');
+    syncUserMenuContent();
   }
   async function refreshSystemStatus() {
     if (isOffline()) return;
@@ -1216,23 +1238,320 @@
     if (state.serverStatusTimer) clearInterval(state.serverStatusTimer);
     refreshServerStatuses(); state.serverStatusTimer = setInterval(refreshServerStatuses, SERVER_STATUS_POLL_MS);
   }
-  async function loadWorkspace() { state.servers = await api('/api/servers'); await refreshApprovalModels(); applyUserPreferences(); renderShell(); startSystemStatusPolling(); startServerStatusPolling(); await restoreSessions(); if (state.previousLogin) { const previous = state.previousLogin; state.previousLogin = null; notify(`上次登录：${previous.at ? new Date(previous.at).toLocaleString() : '首次登录'}${previous.ip ? ` · ${previous.ip}` : ''}`); } }
+  async function loadWorkspace() { state.servers = await api('/api/servers'); await refreshApprovalModels(); applyUserPreferences(); renderShell(); startSystemStatusPolling(); startServerStatusPolling(); void refreshEvolutionSummary({ force: true }); await restoreSessions(); if (state.previousLogin) { const previous = state.previousLogin; state.previousLogin = null; notify(`上次登录：${previous.at ? new Date(previous.at).toLocaleString() : '首次登录'}${previous.ip ? ` · ${previous.ip}` : ''}`); } }
+  function formatCompactLoginTime(value) {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return '';
+    const now = new Date();
+    const sameDay = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+    const hm = date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+    if (sameDay) return `今天 ${hm}`;
+    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const isYesterday = date.getFullYear() === yesterday.getFullYear() && date.getMonth() === yesterday.getMonth() && date.getDate() === yesterday.getDate();
+    if (isYesterday) return `昨天 ${hm}`;
+    return `${date.getMonth() + 1}/${date.getDate()} ${hm}`;
+  }
+  function updateEvolutionSummary(items) {
+    const list = Array.isArray(items) ? items : [];
+    const pending = list.filter((item) => item?.status === 'pending').length;
+    const fixed = list.filter((item) => item?.status === 'fixed').length;
+    state.evolutionSummary = { pending, fixed, total: list.length, fetchedAt: Date.now() };
+    syncUserMenuContent();
+  }
+  async function refreshEvolutionSummary({ force = false } = {}) {
+    if (!state.user || isOffline()) return;
+    if (!force && state.evolutionSummary.fetchedAt && Date.now() - state.evolutionSummary.fetchedAt < 30000) return;
+    try {
+      const result = await api('/api/evolutions');
+      updateEvolutionSummary(result?.items);
+    } catch { /* keep cached summary on transient network errors */ }
+  }
+  function scheduleQuickPreferencesSave() {
+    if (state.quickPrefSaveTimer) clearTimeout(state.quickPrefSaveTimer);
+    state.quickPrefSaveTimer = setTimeout(async () => {
+      state.quickPrefSaveTimer = null;
+      if (!state.user || isOffline()) return;
+      const prefs = state.user.preferences || {};
+      try {
+        const result = await api('/api/auth/profile', { method:'PUT', body:JSON.stringify({ preferences:{ ...prefs, fontFamily:prefs.fontFamily || 'system', terminalFontSize:Number(prefs.terminalFontSize || 13) } }) });
+        if (result?.user) state.user = result.user;
+        syncUserMenuContent();
+      } catch (error) { notify(error.message || '偏好保存失败', 'error'); }
+    }, 420);
+  }
+  function adjustQuickTerminalFontSize(delta) {
+    if (isMobileLayout()) {
+      adjustMobileTerminalFontSize(delta);
+      syncUserMenuContent();
+      return;
+    }
+    if (!state.user) return;
+    const prefs = state.user.preferences || (state.user.preferences = {});
+    const current = Math.max(11, Math.min(24, Number(prefs.terminalFontSize) || 13));
+    const next = Math.max(11, Math.min(24, current + delta));
+    if (next === current) return;
+    prefs.terminalFontSize = next;
+    applyUserPreferences();
+    syncUserMenuContent();
+    scheduleQuickPreferencesSave();
+  }
+  function setQuickFontFamily(fontFamily) {
+    if (!state.user || !Object.prototype.hasOwnProperty.call(FONT_STACKS, fontFamily)) return;
+    const prefs = state.user.preferences || (state.user.preferences = {});
+    if ((prefs.fontFamily || 'system') === fontFamily) return;
+    prefs.fontFamily = fontFamily;
+    applyUserPreferences();
+    syncUserMenuContent();
+    scheduleQuickPreferencesSave();
+  }
+  function syncUserMenuContent() {
+    const user = state.user;
+    if (!user) return;
+    const offline = isOffline();
+    const roleLabel = user.role === 'admin' ? '管理员' : (user.role || '成员');
+    const avatarHtml = avatarMarkup();
+    const triggerAvatar = $('[data-user-avatar]');
+    if (triggerAvatar) triggerAvatar.innerHTML = avatarHtml;
+    const menuAvatar = $('[data-menu-avatar]');
+    if (menuAvatar) menuAvatar.innerHTML = avatarHtml;
+    const nameEl = $('#user-name');
+    if (nameEl) nameEl.textContent = user.username || '';
+    const triggerDot = $('[data-user-online-dot]');
+    if (triggerDot) {
+      triggerDot.classList.toggle('is-offline', offline);
+      triggerDot.title = offline ? '当前网络已断开' : '在线';
+    }
+    const triggerSub = $('[data-user-trigger-sub]');
+    if (triggerSub) triggerSub.textContent = offline ? '离线' : (user.totpEnabled ? '2FA 已保护' : roleLabel);
+    const fixedCount = Number(state.evolutionSummary?.fixed || 0);
+    const pendingCount = Number(state.evolutionSummary?.pending || 0);
+    const triggerBadge = $('[data-user-trigger-badge]');
+    if (triggerBadge) {
+      const hasFixed = fixedCount > 0;
+      triggerBadge.classList.toggle('hidden', !hasFixed);
+      triggerBadge.textContent = hasFixed ? (fixedCount > 9 ? '9+' : String(fixedCount)) : '';
+      triggerBadge.title = hasFixed ? `有 ${fixedCount} 条已修复的进化建议待你确认` : '';
+    }
+    const menu = $('#user-menu');
+    if (!menu) return;
+    const menuName = $('[data-menu-username]', menu);
+    if (menuName) menuName.textContent = user.username || '';
+    const menuRole = $('[data-menu-role]', menu);
+    if (menuRole) menuRole.textContent = roleLabel;
+    const loginMeta = $('[data-menu-login-meta]', menu);
+    if (loginMeta) {
+      const timeStr = formatCompactLoginTime(user.lastLoginAt);
+      const parts = [];
+      if (timeStr) parts.push(`登录于 ${timeStr}`);
+      if (user.lastLoginIp) parts.push(user.lastLoginIp);
+      loginMeta.textContent = parts.length ? parts.join(' · ') : (offline ? '当前处于离线状态' : '当前会话在线');
+    }
+    const mfaPill = $('[data-menu-2fa-pill]', menu);
+    if (mfaPill) {
+      mfaPill.classList.toggle('is-safe', Boolean(user.totpEnabled));
+      mfaPill.classList.toggle('is-warn', !user.totpEnabled);
+      mfaPill.textContent = user.totpEnabled ? '2FA 双因素已启用' : '未启用 2FA · 建议开启';
+    }
+    const statServers = $('[data-menu-stat-servers]', menu);
+    if (statServers) statServers.textContent = String(state.servers.length);
+    const statTabs = $('[data-menu-stat-tabs]', menu);
+    if (statTabs) statTabs.textContent = String(state.tabs.size);
+    const models = Array.isArray(user.approvalModels) ? user.approvalModels : [];
+    const enabledModels = models.filter((item) => item.enabled !== false);
+    const statModels = $('[data-menu-stat-models]', menu);
+    if (statModels) statModels.textContent = String(enabledModels.length);
+    const mobileMode = isMobileLayout();
+    const fontSize = effectiveTerminalFontSize();
+    const fontMin = mobileMode ? 9 : 11;
+    const fontMax = mobileMode ? 20 : 24;
+    const fontVal = $('[data-menu-font-val]', menu);
+    if (fontVal) fontVal.textContent = `${fontSize} px`;
+    const fontScope = $('[data-menu-font-scope]', menu);
+    if (fontScope) fontScope.textContent = mobileMode ? '移动端实时' : '全局同步';
+    const fontDec = $('[data-menu-font-dec]', menu);
+    if (fontDec) fontDec.disabled = fontSize <= fontMin;
+    const fontInc = $('[data-menu-font-inc]', menu);
+    if (fontInc) fontInc.disabled = fontSize >= fontMax;
+    const activeFamily = user.preferences?.fontFamily || 'system';
+    menu.querySelectorAll('[data-menu-font-family]').forEach((btn) => {
+      const selected = btn.dataset.menuFontFamily === activeFamily;
+      btn.classList.toggle('is-active', selected);
+      btn.setAttribute('aria-pressed', String(selected));
+    });
+    const defaultModelId = user.preferences?.approvalDefaultModelId || '';
+    const defaultModel = models.find((item) => item.id === defaultModelId && item.enabled !== false) || enabledModels[0] || null;
+    const approvalDesc = $('[data-menu-approval-desc]', menu);
+    if (approvalDesc) approvalDesc.textContent = defaultModel ? `默认：${maskApprovalSecrets(defaultModel.name)}` : '配置 CLI 自动审批大模型';
+    const approvalBadge = $('[data-menu-approval-badge]', menu);
+    if (approvalBadge) {
+      approvalBadge.classList.toggle('hidden', models.length === 0);
+      approvalBadge.textContent = enabledModels.length ? `${enabledModels.length} 可用` : '已停用';
+      approvalBadge.className = `user-menu-badge ${enabledModels.length ? 'tone-blue' : 'tone-neutral'}${models.length === 0 ? ' hidden' : ''}`;
+    }
+    const securityBadge = $('[data-menu-security-badge]', menu);
+    if (securityBadge) {
+      securityBadge.textContent = user.totpEnabled ? '已保护' : '待强化';
+      securityBadge.className = `user-menu-badge ${user.totpEnabled ? 'tone-accent' : 'tone-warn'}`;
+    }
+    const evolutionBadge = $('[data-menu-evolution-badge]', menu);
+    if (evolutionBadge) {
+      if (fixedCount > 0) {
+        evolutionBadge.textContent = `${fixedCount} 待确认`;
+        evolutionBadge.className = 'user-menu-badge tone-warn';
+      } else if (pendingCount > 0) {
+        evolutionBadge.textContent = `${pendingCount} 待处理`;
+        evolutionBadge.className = 'user-menu-badge tone-blue';
+      } else {
+        evolutionBadge.textContent = '';
+        evolutionBadge.className = 'user-menu-badge hidden';
+      }
+    }
+    const versionBadge = $('[data-menu-version-badge]', menu);
+    const versionText = String(state.systemStatus?.version || '').trim();
+    if (versionBadge) {
+      versionBadge.textContent = versionText ? `v${versionText}` : '';
+      versionBadge.classList.toggle('hidden', !versionText);
+    }
+    const logoutDesc = $('[data-menu-logout-desc]', menu);
+    if (logoutDesc) logoutDesc.textContent = state.tabs.size > 0 ? `当前有 ${state.tabs.size} 个打开的终端标签` : '注销当前浏览器会话';
+  }
+  function closeUserMenu({ restoreFocus = false } = {}) {
+    const menu = $('#user-menu');
+    const menuButton = $('#user-menu-btn');
+    const backdrop = $('#user-menu-backdrop');
+    if (!menu || !menuButton) return;
+    if (!state.userMenuOpen && menu.classList.contains('hidden')) return;
+    state.userMenuOpen = false;
+    menu.classList.remove('is-open');
+    menu.classList.add('hidden');
+    backdrop?.classList.add('hidden');
+    menuButton.classList.remove('is-open');
+    menuButton.setAttribute('aria-expanded', 'false');
+    if (restoreFocus && menuButton.isConnected) menuButton.focus();
+  }
+  function openUserMenu({ focusFirst = false } = {}) {
+    const menu = $('#user-menu');
+    const menuButton = $('#user-menu-btn');
+    const backdrop = $('#user-menu-backdrop');
+    if (!menu || !menuButton) return;
+    dismissTabContextMenu();
+    dismissServerPicker();
+    syncUserMenuContent();
+    state.userMenuOpen = true;
+    menu.classList.remove('hidden');
+    backdrop?.classList.remove('hidden');
+    menuButton.classList.add('is-open');
+    menuButton.setAttribute('aria-expanded', 'true');
+    requestAnimationFrame(() => { if (state.userMenuOpen) menu.classList.add('is-open'); });
+    void refreshEvolutionSummary();
+    if (focusFirst) {
+      const firstItem = menu.querySelector('[role="menuitem"]');
+      if (firstItem instanceof HTMLElement) firstItem.focus();
+    }
+  }
   function renderShell() {
+    if (state.userMenuCleanup) { state.userMenuCleanup(); state.userMenuCleanup = null; }
+    state.userMenuOpen = false;
     app.innerHTML = `<div class="app-shell ${state.sidebarCollapsed ? 'sidebar-collapsed' : ''}">
-      <header class="topbar"><div class="topbar-left"><button class="icon-btn mobile-menu-btn" id="mobile-menu-btn" type="button" title="服务器列表" aria-label="打开服务器列表" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><div class="brand">${brandMark('top-brand-mark')}<div><h1 style="font-size:17px">NexTerm</h1><small style="font-size:11px">Remote dev workspace</small></div></div></div><div class="top-actions"><span class="user-chip" id="user-name">${escapeHtml(state.user?.username || '')}</span><div class="user-menu-wrap"><button class="avatar-button" id="user-menu-btn" type="button" aria-label="打开用户菜单" aria-expanded="false">${avatarMarkup()}</button><div class="user-menu hidden" id="user-menu"><button type="button" data-user-about>${ICONS.about}<span>关于</span></button><button type="button" data-user-evolution><span>🧬</span><span>进化</span></button><button type="button" data-user-settings>${ICONS.settings}<span>设置</span></button><button type="button" data-user-logout>${ICONS.logout}<span>注销</span></button></div></div></div></header>
+      <header class="topbar"><div class="topbar-left"><button class="icon-btn mobile-menu-btn" id="mobile-menu-btn" type="button" title="服务器列表" aria-label="打开服务器列表" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><div class="brand">${brandMark('top-brand-mark')}<div><h1 style="font-size:17px">NexTerm</h1><small style="font-size:11px">Remote dev workspace</small></div></div></div><div class="top-actions"><div class="user-menu-wrap" id="user-menu-wrap"><button class="user-trigger" id="user-menu-btn" type="button" aria-label="打开账户菜单" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu"><span class="user-trigger-avatar-box"><span class="avatar-button user-trigger-avatar" data-user-avatar>${avatarMarkup()}</span><span class="user-online-dot" data-user-online-dot aria-hidden="true"></span></span><span class="user-trigger-meta"><span class="user-chip" id="user-name">${escapeHtml(state.user?.username || '')}</span><span class="user-trigger-sub" data-user-trigger-sub></span></span><span class="user-trigger-chevron" aria-hidden="true">${ICONS.chevronDown}</span><span class="user-trigger-badge hidden" data-user-trigger-badge aria-hidden="true"></span></button><div class="user-menu-backdrop hidden" id="user-menu-backdrop" aria-hidden="true"></div><div class="user-menu hidden" id="user-menu" role="menu" aria-label="账户与工作区菜单">
+        <div class="user-menu-header">
+          <button type="button" class="user-menu-avatar-btn" data-user-avatar-edit title="更换或裁剪头像" aria-label="更换或裁剪头像"><span class="user-menu-avatar" data-menu-avatar>${avatarMarkup()}</span><span class="user-menu-avatar-overlay" aria-hidden="true">${ICONS.camera}</span></button>
+          <div class="user-menu-identity">
+            <div class="user-menu-name-row"><strong data-menu-username>${escapeHtml(state.user?.username || '')}</strong><span class="user-role-pill" data-menu-role>管理员</span></div>
+            <div class="user-menu-meta-row" data-menu-login-meta></div>
+            <div class="user-menu-pills"><button type="button" class="user-status-pill" data-menu-2fa-pill title="前往安全与密码设置"></button></div>
+          </div>
+        </div>
+        <div class="user-menu-stats" aria-label="当前工作区状态">
+          <div class="user-stat-item"><strong data-menu-stat-servers>0</strong><span>服务器</span></div>
+          <div class="user-stat-item"><strong data-menu-stat-tabs>0</strong><span>活跃终端</span></div>
+          <button type="button" class="user-stat-item user-stat-btn" data-menu-stat-models-btn title="管理自动审批模型"><strong data-menu-stat-models>0</strong><span>审批模型</span></button>
+        </div>
+        <div class="user-menu-quick" role="group" aria-label="终端与界面快捷设置">
+          <div class="user-quick-row"><span class="user-quick-label"><strong>终端字号</strong><small data-menu-font-scope>全局同步</small></span><div class="user-stepper"><button type="button" class="user-step-btn" data-menu-font-dec aria-label="减小终端字号" title="减小终端字号">−</button><span class="user-step-val" data-menu-font-val>13 px</span><button type="button" class="user-step-btn" data-menu-font-inc aria-label="增大终端字号" title="增大终端字号">＋</button></div></div>
+          <div class="user-quick-row user-quick-fonts"><span class="user-quick-label"><strong>界面字体</strong></span><div class="user-font-pills" role="group" aria-label="切换全局界面字体"><button type="button" class="user-font-pill" data-menu-font-family="system">系统</button><button type="button" class="user-font-pill" data-menu-font-family="modern">现代</button><button type="button" class="user-font-pill" data-menu-font-family="serif">衬线</button><button type="button" class="user-font-pill" data-menu-font-family="monospace">等宽</button></div></div>
+        </div>
+        <div class="user-menu-group">
+          <button type="button" class="user-menu-item" role="menuitem" data-user-settings><span class="user-menu-item-icon tone-accent">${ICONS.settings}</span><span class="user-menu-item-copy"><span class="user-menu-item-title">个人设置</span><small class="user-menu-item-desc">头像裁剪、字体与外观预览</small></span><span class="user-menu-item-arrow" aria-hidden="true">${ICONS.chevronRight}</span></button>
+          <button type="button" class="user-menu-item" role="menuitem" data-user-approval><span class="user-menu-item-icon tone-blue">${ICONS.approval}</span><span class="user-menu-item-copy"><span class="user-menu-item-title">自动审批模型</span><small class="user-menu-item-desc" data-menu-approval-desc>配置 CLI 自动审批大模型</small></span><span class="user-menu-badge hidden" data-menu-approval-badge></span><span class="user-menu-item-arrow" aria-hidden="true">${ICONS.chevronRight}</span></button>
+          <button type="button" class="user-menu-item" role="menuitem" data-user-security><span class="user-menu-item-icon tone-teal">${ICONS.security}</span><span class="user-menu-item-copy"><span class="user-menu-item-title">安全与密码</span><small class="user-menu-item-desc">修改密码、双因素认证与审计</small></span><span class="user-menu-badge" data-menu-security-badge></span><span class="user-menu-item-arrow" aria-hidden="true">${ICONS.chevronRight}</span></button>
+        </div>
+        <div class="user-menu-divider" role="separator"></div>
+        <div class="user-menu-group">
+          <button type="button" class="user-menu-item" role="menuitem" data-user-evolution><span class="user-menu-item-icon tone-purple">${ICONS.evolution}</span><span class="user-menu-item-copy"><span class="user-menu-item-title">进化反馈</span><small class="user-menu-item-desc">提交建议、缺陷与闭环验证</small></span><span class="user-menu-badge hidden" data-menu-evolution-badge></span><span class="user-menu-item-arrow" aria-hidden="true">${ICONS.chevronRight}</span></button>
+          <button type="button" class="user-menu-item" role="menuitem" data-user-about><span class="user-menu-item-icon tone-muted">${ICONS.about}</span><span class="user-menu-item-copy"><span class="user-menu-item-title">关于 NexTerm</span><small class="user-menu-item-desc">版本信息与部署环境</small></span><span class="user-menu-badge tone-neutral hidden" data-menu-version-badge></span><span class="user-menu-item-arrow" aria-hidden="true">${ICONS.chevronRight}</span></button>
+        </div>
+        <div class="user-menu-divider" role="separator"></div>
+        <div class="user-menu-group user-menu-footer">
+          <button type="button" class="user-menu-item danger" role="menuitem" data-user-logout><span class="user-menu-item-icon tone-danger">${ICONS.logout}</span><span class="user-menu-item-copy"><span class="user-menu-item-title">退出登录</span><small class="user-menu-item-desc" data-menu-logout-desc>注销当前浏览器会话</small></span></button>
+        </div>
+      </div></div></div></header>
       <div class="workspace"><div class="sidebar-backdrop" id="sidebar-backdrop" aria-hidden="true"></div><button class="icon-btn sidebar-control sidebar-expand" id="expand-sidebar" type="button" title="展开服务器列表" aria-label="展开服务器列表">›</button><aside class="sidebar" id="sidebar">
         <div class="section-head"><span class="sidebar-title"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="6" rx="2"/><rect x="4" y="14" width="16" height="6" rx="2"/><path d="M8 7h.01M8 17h.01M12 7h5M12 17h5"/></svg><span>服务器</span><span class="server-count" id="server-count">${state.servers.length}</span></span><span class="sidebar-head-actions"><button class="icon-btn sidebar-control" id="add-server" title="添加服务器" aria-label="添加服务器">＋</button><button class="icon-btn sidebar-control" id="collapse-sidebar" title="隐藏服务器列表" aria-label="隐藏服务器列表">‹</button></span></div>
         <div class="server-list" id="server-list"></div><div class="empty" id="server-empty">添加你的第一台开发服务器，密码或私钥仅以加密形式保存。</div>
         <div class="host-status" aria-label="当前部署服务器资源使用率"><div class="host-status-title"><span data-host-name>部署服务器</span><span class="host-live-dot" aria-hidden="true"></span></div>${[['cpu','CPU'],['memory','内存'],['disk','磁盘']].map(([key, label]) => `<div class="host-metric"><div><span>${label}</span><strong data-host-${key}>--</strong></div><span class="host-meter"><i data-host-${key}-bar></i></span></div>`).join('')}<div class="host-version"><span>Version: <strong data-host-version>--</strong></span></div></div>
       </aside><main class="main"><div class="tab-strip"><button type="button" class="tab-scroll tab-scroll-left" data-tab-scroll="-1" title="向左查看更多标签" aria-label="向左查看更多标签">‹</button><nav class="tabs" id="tabs" aria-label="终端标签"></nav><button type="button" class="tab-scroll tab-scroll-right" data-tab-scroll="1" title="向右查看更多标签" aria-label="向右查看更多标签">›</button><button type="button" class="tab-add" data-tab-add title="新建 SSH 终端" aria-label="选择服务器并新建 SSH 终端">＋</button></div><section class="content" id="content"><div class="welcome"><div class="welcome-card">${brandMark('welcome-brand-mark')}<h2>随时随地，连接你的开发环境</h2><p>从左侧选择服务器开启终端。会话在服务器端保持，切换标签不会中断 Codex 或 OpenCode。</p><button class="primary" id="welcome-add" style="width:auto">添加服务器</button></div></div></section></main></div>
     </div>`;
-    const menuButton = $('#user-menu-btn'); const menu = $('#user-menu');
-    menuButton.onclick = (event) => { event.stopPropagation(); const open = menu.classList.toggle('hidden') === false; menuButton.setAttribute('aria-expanded', String(open)); if (open) setTimeout(() => document.addEventListener('click', () => { menu.classList.add('hidden'); menuButton.setAttribute('aria-expanded', 'false'); }, { once:true }), 0); };
+    const menuWrap = $('#user-menu-wrap');
+    const menuButton = $('#user-menu-btn');
+    const menu = $('#user-menu');
+    const menuBackdrop = $('#user-menu-backdrop');
+    menuButton.onclick = (event) => {
+      event.stopPropagation();
+      if (state.userMenuOpen) closeUserMenu();
+      else openUserMenu();
+    };
+    menuButton.onkeydown = (event) => {
+      if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
+        if (!state.userMenuOpen) { event.preventDefault(); openUserMenu({ focusFirst: true }); }
+      } else if (event.key === 'Escape' && state.userMenuOpen) {
+        event.preventDefault();
+        closeUserMenu({ restoreFocus: true });
+      }
+    };
     menu.onclick = (event) => event.stopPropagation();
-    $('[data-user-about]', menu).onclick = () => { menu.classList.add('hidden'); openAboutModal(); };
-    $('[data-user-evolution]', menu).onclick = () => { menu.classList.add('hidden'); openEvolutionModal(); };
-    $('[data-user-settings]', menu).onclick = () => { menu.classList.add('hidden'); openSettingsModal(); };
-    $('[data-user-logout]', menu).onclick = logout;
+    menuBackdrop.onpointerdown = (event) => { event.preventDefault(); event.stopPropagation(); closeUserMenu(); };
+    menuBackdrop.onclick = (event) => { event.stopPropagation(); closeUserMenu(); };
+    menu.onkeydown = (event) => {
+      if (event.key === 'Escape') { event.preventDefault(); closeUserMenu({ restoreFocus: true }); return; }
+      const items = [...menu.querySelectorAll('[role="menuitem"]')];
+      if (!items.length) return;
+      const index = items.indexOf(document.activeElement);
+      if (event.key === 'ArrowDown') { event.preventDefault(); items[(index + 1 + items.length) % items.length].focus(); }
+      else if (event.key === 'ArrowUp') { event.preventDefault(); items[(index - 1 + items.length) % items.length].focus(); }
+      else if (event.key === 'Home') { event.preventDefault(); items[0].focus(); }
+      else if (event.key === 'End') { event.preventDefault(); items[items.length - 1].focus(); }
+    };
+    const onOutsidePointer = (event) => {
+      if (!state.userMenuOpen) return;
+      if (event.target instanceof Node && menuWrap.contains(event.target)) return;
+      closeUserMenu();
+    };
+    const onDocumentKey = (event) => {
+      if (event.key === 'Escape' && state.userMenuOpen) { event.preventDefault(); closeUserMenu({ restoreFocus: true }); }
+    };
+    document.addEventListener('pointerdown', onOutsidePointer, true);
+    document.addEventListener('keydown', onDocumentKey);
+    state.userMenuCleanup = () => {
+      document.removeEventListener('pointerdown', onOutsidePointer, true);
+      document.removeEventListener('keydown', onDocumentKey);
+    };
+    $('[data-user-avatar-edit]', menu).onclick = () => { closeUserMenu(); openSettingsModal({ focusSection: 'avatar' }); };
+    $('[data-menu-2fa-pill]', menu).onclick = () => { closeUserMenu(); openSecurityModal({ tab: 'mfa' }); };
+    $('[data-menu-stat-models-btn]', menu).onclick = () => { closeUserMenu(); openApprovalSettings(); };
+    $('[data-menu-font-dec]', menu).onclick = () => adjustQuickTerminalFontSize(-1);
+    $('[data-menu-font-inc]', menu).onclick = () => adjustQuickTerminalFontSize(1);
+    menu.querySelectorAll('[data-menu-font-family]').forEach((btn) => {
+      btn.onclick = () => setQuickFontFamily(btn.dataset.menuFontFamily);
+    });
+    $('[data-user-about]', menu).onclick = () => { closeUserMenu(); openAboutModal(); };
+    $('[data-user-evolution]', menu).onclick = () => { closeUserMenu(); openEvolutionModal(); };
+    $('[data-user-settings]', menu).onclick = () => { closeUserMenu(); openSettingsModal(); };
+    $('[data-user-approval]', menu).onclick = () => { closeUserMenu(); openApprovalSettings(); };
+    $('[data-user-security]', menu).onclick = () => { closeUserMenu(); openSecurityModal({ tab: 'mfa' }); };
+    $('[data-user-logout]', menu).onclick = () => { closeUserMenu(); void requestLogout(); };
+    syncUserMenuContent();
     $('#collapse-sidebar').onclick = () => setSidebarVisible(false);
     $('#expand-sidebar').onclick = () => setSidebarVisible(true);
     $('#mobile-menu-btn').onclick = () => setSidebarVisible(!state.sidebarOpen);
@@ -4433,12 +4752,51 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
     }
   }
   function formatSize(size) { if (!size) return '0 B'; const units=['B','KB','MB','GB','TB']; let n=size, i=0; while(n>=1024&&i<units.length-1){n/=1024;i++;} return `${n.toFixed(i?1:0)} ${units[i]}`; }
-  function renderUserHeader() { const name = $('#user-name'); const avatar = $('#user-menu-btn'); if (name) name.textContent = state.user?.username || ''; if (avatar) avatar.innerHTML = avatarMarkup(); applyUserPreferences(); }
+  function attachModalDismiss(backdrop, { onClose = null, allowBackdropClick = true, canDismiss = null } = {}) {
+    const previousFocus = document.activeElement;
+    let closed = false;
+    const close = ({ restoreFocus = true } = {}) => {
+      if (closed) return;
+      closed = true;
+      document.removeEventListener('keydown', onKeyDown, true);
+      backdrop.remove();
+      if (typeof onClose === 'function') onClose();
+      if (restoreFocus && previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
+    };
+    const isTopModal = () => {
+      const all = document.querySelectorAll('.modal-backdrop');
+      return all.length > 0 && all[all.length - 1] === backdrop;
+    };
+    const onKeyDown = (event) => {
+      if (event.key !== 'Escape' || !isTopModal()) return;
+      if (typeof canDismiss === 'function' && !canDismiss('escape')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    if (allowBackdropClick) {
+      backdrop.addEventListener('click', (event) => {
+        if (event.target !== backdrop) return;
+        if (typeof canDismiss === 'function' && !canDismiss('backdrop')) return;
+        close();
+      });
+    }
+    return close;
+  }
+  function renderUserHeader() { syncUserMenuContent(); applyUserPreferences(); }
   async function openAboutModal() {
-    let version = '未知';
+    let version = String(state.systemStatus?.version || '未知');
     try { const result = await api('/api/version'); version = String(result.version || version); } catch (error) { notify(error.message, 'error'); return; }
-    const backdrop = document.createElement('div'); backdrop.className = 'modal-backdrop'; backdrop.innerHTML = `<div class="modal about-modal"><div class="modal-head"><h3>关于 NexTerm</h3><button type="button" class="icon-btn" data-close aria-label="关闭">×</button></div><div class="modal-body about-body">${brandMark('about-mark')}<h4>NexTerm</h4><p>Remote dev workspace</p><p class="about-version">当前版本 <strong>${escapeHtml(version)}</strong></p></div></div>`;
-    document.body.appendChild(backdrop); $('[data-close]', backdrop).onclick = () => backdrop.remove();
+    const hostName = String(state.systemStatus?.name || 'NexTerm Server');
+    const roleLabel = state.user?.role === 'admin' ? '管理员' : (state.user?.role || '成员');
+    const backdrop = document.createElement('div'); backdrop.className = 'modal-backdrop';
+    backdrop.innerHTML = `<div class="modal about-modal" role="dialog" aria-modal="true" aria-label="关于 NexTerm"><div class="modal-head"><h3>关于 NexTerm</h3><button type="button" class="icon-btn" data-close aria-label="关闭">×</button></div><div class="modal-body about-body">${brandMark('about-mark')}<h4>NexTerm</h4><p class="about-tagline">Remote dev workspace</p><div class="about-version-pill"><span>当前版本</span><strong>v${escapeHtml(version)}</strong><button type="button" class="about-copy-btn" data-copy-version title="复制版本号" aria-label="复制版本号">复制</button></div><div class="about-info-grid"><div class="about-info-row"><span>部署主机</span><strong>${escapeHtml(hostName)}</strong></div><div class="about-info-row"><span>当前账户</span><strong>${escapeHtml(state.user?.username || '-')} · ${escapeHtml(roleLabel)}</strong></div><div class="about-info-row"><span>工作区状态</span><strong>${state.servers.length} 台服务器 · ${state.tabs.size} 个标签</strong></div><div class="about-info-row"><span>安全保护</span><strong class="${state.user?.totpEnabled ? 'is-safe' : 'is-warn'}">${state.user?.totpEnabled ? '2FA 双因素已启用' : '未启用双因素认证'}</strong></div></div><div class="about-actions"><button type="button" class="secondary" data-about-evolution>提交进化反馈</button><button type="button" class="primary" data-close>完成</button></div></div></div>`;
+    document.body.appendChild(backdrop);
+    const close = attachModalDismiss(backdrop);
+    backdrop.querySelectorAll('[data-close]').forEach((button) => { button.onclick = () => close(); });
+    $('[data-copy-version]', backdrop).onclick = () => copyText(version, `版本号 ${version} 已复制`);
+    $('[data-about-evolution]', backdrop).onclick = () => { close({ restoreFocus: false }); openEvolutionModal(); };
   }
   const EVOLUTION_STATUS_LABELS = { pending:'待处理', fixed:'待你确认', verified:'已确认闭环', rejected:'未修复 / 不接受' };
   const evolutionStatusIcon = (status) => status === 'verified' ? '<span class="evolution-mark verified" title="已确认闭环">✔</span>' : status === 'fixed' ? '<span class="evolution-mark fixed" title="AI 已修复，待你确认">✓</span>' : status === 'rejected' ? '<span class="evolution-mark rejected" title="未修复或不接受">✕</span>' : '<span class="evolution-mark pending" title="待处理">•</span>';
@@ -4542,7 +4900,7 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
       });
     };
     const loadList = async () => {
-      try { const result = await api('/api/evolutions'); allItems = Array.isArray(result?.items) ? result.items : []; renderPage(); }
+      try { const result = await api('/api/evolutions'); allItems = Array.isArray(result?.items) ? result.items : []; updateEvolutionSummary(allItems); renderPage(); }
       catch (e) { list.innerHTML = `<div class="empty danger">${escapeHtml(e.message)}</div>`; }
     };
     form.onsubmit = async (event) => {
@@ -4557,8 +4915,9 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
       } catch (e) { error.textContent = e.message; }
       finally { submit.disabled = false; input.focus(); }
     };
+    const close = attachModalDismiss(backdrop, { canDismiss: (reason) => reason !== 'backdrop' || !input.value.trim() });
     $('[data-evolution-refresh]', backdrop).onclick = () => loadList();
-    backdrop.querySelectorAll('[data-close]').forEach((button) => button.onclick = () => backdrop.remove());
+    backdrop.querySelectorAll('[data-close]').forEach((button) => button.onclick = () => close());
     updateCount(); loadList(); input.focus();
   }
   const APPROVAL_PRESETS = [
@@ -4686,7 +5045,7 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
             models = Array.isArray(result.models) ? result.models : [];
             if (!state.user) state.user = {};
             state.user.approvalModels = models;
-            closeEditor(); renderList(); updateApprovalIndicators(); notify(editing ? '审批模型已更新' : '审批模型已添加');
+            closeEditor(); renderList(); updateApprovalIndicators(); syncUserMenuContent(); notify(editing ? '审批模型已更新' : '审批模型已添加');
           } catch (e) { error.textContent = e.message; }
         };
       };
@@ -4728,8 +5087,14 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
         const model = models.find((item) => item.id === id);
         if (event.target.closest('[data-edit]')) { renderEditor(model); return; }
         if (event.target.closest('[data-delete]')) {
-          if (!confirm(`删除审批模型「${model?.name || ''}」？`)) return;
-          try { const result = await api(`/api/approval-models/${id}`, { method:'DELETE' }); state.user.approvalModels = result.models || []; models = state.user.approvalModels; if (result.preferences) state.user.preferences = result.preferences; closeEditor(); renderList(); updateApprovalIndicators(); notify('审批模型已删除'); }
+          const confirmed = await openConfirmDialog({
+            title: '删除审批模型？',
+            message: `确认删除「${model?.name || ''}」？删除后引用该模型的标签将自动切回默认或自动选择。`,
+            confirmLabel: '确认删除',
+            tone: 'danger'
+          });
+          if (!confirmed) return;
+          try { const result = await api(`/api/approval-models/${id}`, { method:'DELETE' }); state.user.approvalModels = result.models || []; models = state.user.approvalModels; if (result.preferences) state.user.preferences = result.preferences; closeEditor(); renderList(); updateApprovalIndicators(); syncUserMenuContent(); notify('审批模型已删除'); }
           catch (e) { notify(e.message, 'error'); }
           return;
         }
@@ -4745,7 +5110,8 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
       defaultSlot.onclick = async (event) => {
         if (event.target.closest('[data-reset-default]')) { await changeDefault(''); }
       };
-      backdrop.querySelectorAll('[data-close]').forEach((button) => button.onclick = () => backdrop.remove());
+      const closeApproval = attachModalDismiss(backdrop, { canDismiss: (reason) => reason !== 'backdrop' || !editor.innerHTML });
+      backdrop.querySelectorAll('[data-close]').forEach((button) => button.onclick = () => closeApproval());
       $('[data-add]', backdrop).onclick = () => renderEditor();
       renderList();
     })();
@@ -4907,36 +5273,274 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
       }).join('') : '<div class="empty">暂无模型决定记录。</div>';
     })();
   }
-  function openSettingsModal() {
-    const preferences = state.user?.preferences || {}; const backdrop = document.createElement('div'); backdrop.className = 'modal-backdrop'; backdrop.innerHTML = `<form class="modal settings-modal" id="profile-settings"><div class="modal-head"><h3>个人设置</h3><button type="button" class="icon-btn" data-close>×</button></div><div class="modal-body"><div class="settings-grid"><section><h4>头像</h4><div class="avatar-editor"><canvas width="256" height="256" data-avatar-canvas></canvas><div class="avatar-editor-actions"><label class="secondary" style="cursor:pointer">选择图片<input type="file" accept="image/png,image/jpeg,image/webp" data-avatar-file hidden /></label><button class="secondary" type="button" data-avatar-remove>移除头像</button></div><div class="field"><label>缩放</label><input type="range" min="1" max="3" step="0.01" value="1" data-avatar-zoom /></div><small>拖动头像调整位置，使用滑块缩放；保存时裁剪为正方形。</small></div></section><section><h4>界面与终端</h4><div class="field"><label>全局界面字体</label><select name="fontFamily"><option value="system">系统默认</option><option value="modern">现代无衬线</option><option value="serif">衬线字体</option><option value="monospace">等宽字体</option></select></div><div class="field"><label>终端字号 <span data-terminal-size>${Number(preferences.terminalFontSize || 13)} px</span></label><input name="terminalFontSize" type="range" min="11" max="24" step="1" value="${Number(preferences.terminalFontSize || 13)}" /></div><p class="settings-note">字体设置保存在账户中，对所有服务器标签全局生效。</p><button class="secondary" type="button" data-approval-settings>自动审批模型（大模型）</button><button class="secondary" type="button" data-security-settings>双因素认证与受信任设备</button></section></div><div class="error" data-settings-error></div></div><div class="modal-actions"><button type="button" class="secondary" data-close>取消</button><button type="submit" class="primary">保存设置</button></div></form>`;
-    document.body.appendChild(backdrop); const form = $('#profile-settings', backdrop); const canvas = $('[data-avatar-canvas]', backdrop); const context = canvas.getContext('2d'); const zoomInput = $('[data-avatar-zoom]', backdrop); const fileInput = $('[data-avatar-file]', backdrop); const fontSelect = $('[name="fontFamily"]', form); fontSelect.value = preferences.fontFamily || 'system';
-    const editor = { image:null, zoom:1, offsetX:0, offsetY:0, dragging:false, lastX:0, lastY:0, removed:!state.user?.avatar };
-    const drawAvatar = () => { context.clearRect(0, 0, canvas.width, canvas.height); context.fillStyle = '#172332'; context.fillRect(0, 0, canvas.width, canvas.height); if (!editor.image) { context.fillStyle = '#66e3b4'; context.font = '700 72px sans-serif'; context.textAlign = 'center'; context.textBaseline = 'middle'; context.fillText(userInitials(), 128, 132); return; } const base = Math.max(canvas.width / editor.image.naturalWidth, canvas.height / editor.image.naturalHeight); const scale = base * editor.zoom; const width = editor.image.naturalWidth * scale; const height = editor.image.naturalHeight * scale; const maxX = Math.max(0, (width - canvas.width) / 2); const maxY = Math.max(0, (height - canvas.height) / 2); editor.offsetX = Math.max(-maxX, Math.min(maxX, editor.offsetX)); editor.offsetY = Math.max(-maxY, Math.min(maxY, editor.offsetY)); context.drawImage(editor.image, (canvas.width - width) / 2 + editor.offsetX, (canvas.height - height) / 2 + editor.offsetY, width, height); };
-    const loadEditorImage = (source) => { const image = new Image(); image.onload = () => { editor.image = image; editor.zoom = 1; editor.offsetX = 0; editor.offsetY = 0; editor.removed = false; zoomInput.value = '1'; drawAvatar(); }; image.onerror = () => notify('头像图片读取失败', 'error'); image.src = source; };
-    if (state.user?.avatar) loadEditorImage(state.user.avatar); else drawAvatar();
-    fileInput.onchange = () => { const file = fileInput.files[0]; if (!file) return; if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 10 * 1024 * 1024) { notify('请选择 10 MB 以内的 JPG、PNG 或 WebP 图片', 'error'); fileInput.value = ''; return; } const reader = new FileReader(); reader.onload = () => loadEditorImage(reader.result); reader.readAsDataURL(file); };
-    zoomInput.oninput = () => { editor.zoom = Number(zoomInput.value); drawAvatar(); }; canvas.onpointerdown = (event) => { if (!editor.image) return; editor.dragging = true; editor.lastX = event.clientX; editor.lastY = event.clientY; canvas.setPointerCapture(event.pointerId); }; canvas.onpointermove = (event) => { if (!editor.dragging) return; const factor = canvas.width / canvas.clientWidth; editor.offsetX += (event.clientX - editor.lastX) * factor; editor.offsetY += (event.clientY - editor.lastY) * factor; editor.lastX = event.clientX; editor.lastY = event.clientY; drawAvatar(); }; canvas.onpointerup = canvas.onpointercancel = () => { editor.dragging = false; };
-    $('[data-avatar-remove]', backdrop).onclick = () => { editor.image = null; editor.removed = true; editor.zoom = 1; editor.offsetX = 0; editor.offsetY = 0; zoomInput.value = '1'; drawAvatar(); };
-    const terminalSize = $('[name="terminalFontSize"]', form); terminalSize.oninput = () => { $('[data-terminal-size]', form).textContent = `${terminalSize.value} px`; };
-    backdrop.querySelectorAll('[data-close]').forEach((button) => button.onclick = () => backdrop.remove()); $('[data-approval-settings]', backdrop).onclick = () => { backdrop.remove(); openApprovalSettings(); }; $('[data-security-settings]', backdrop).onclick = () => { backdrop.remove(); openSecurityModal(); };
-    form.onsubmit = async (event) => { event.preventDefault(); const error = $('[data-settings-error]', form); error.textContent = ''; const avatar = editor.image ? canvas.toDataURL('image/jpeg', 0.88) : ''; try { const result = await api('/api/auth/profile', { method:'PUT', body:JSON.stringify({ avatar, preferences:{ fontFamily:fontSelect.value, terminalFontSize:Number(terminalSize.value) } }) }); state.user = result.user; localStorage.removeItem(MOBILE_FONT_STORAGE_KEY); renderUserHeader(); backdrop.remove(); notify('个人设置已保存'); } catch (e) { error.textContent = e.message; } };
-  }
-  async function openSecurityModal() {
-    let status; try { status = await api('/api/auth/2fa/status'); } catch (e) { notify(e.message, 'error'); return; }
+  function openSettingsModal({ focusSection = '' } = {}) {
+    const preferences = state.user?.preferences || {};
+    const models = Array.isArray(state.user?.approvalModels) ? state.user.approvalModels : [];
+    const enabledModels = models.filter((item) => item.enabled !== false);
+    const defaultModel = models.find((item) => item.id === (preferences.approvalDefaultModelId || '') && item.enabled !== false) || enabledModels[0] || null;
+    const currentSize = Math.max(11, Math.min(24, Number(preferences.terminalFontSize || 13)));
     const backdrop = document.createElement('div'); backdrop.className = 'modal-backdrop';
-    const events = Array.isArray(status.recentEvents) && status.recentEvents.length ? `<div class="security-event-list"><h4>最近安全事件</h4>${status.recentEvents.map((item) => `<div class="security-event"><strong>${escapeHtml(item.message || item.type)}</strong><span>${escapeHtml(new Date(item.time).toLocaleString())}${item.ip ? ` · ${escapeHtml(item.ip)}` : ''}</span></div>`).join('')}</div>` : '';
-    const render = (content) => { backdrop.innerHTML = `<div class="modal"><div class="modal-head"><h3>安全设置</h3><button type="button" class="icon-btn" data-close>×</button></div><div class="modal-body">${content}${events}</div></div>`; backdrop.querySelector('[data-close]').onclick = () => backdrop.remove(); };
-    const showSetup = async (credentials, rebind = false) => { const error = $('[data-security-error]', backdrop); if (error) error.textContent = ''; try { const setup = await api('/api/auth/2fa/setup', { method:'POST', body:JSON.stringify(credentials) }); if (!setup?.qrDataUrl) throw new Error('二维码暂不可用，请重建并重启 NexTerm 服务'); const container = $('#setup-2fa', backdrop); container.innerHTML = `<div class="totp-setup"><div class="totp-qr"><img src="${escapeHtml(setup.qrDataUrl)}" alt="扫描此二维码绑定身份验证器" /><small>用 FreeOTP 扫描二维码</small></div><div class="totp-setup-details"><p class="setup-hint">打开 FreeOTP 扫描二维码，再输入应用显示的 6 位验证码。新的 MFA 生效后，旧会话和受信任设备会立即失效。</p><div class="setup-actions"><button type="button" class="secondary" data-copy-secret>复制手动密钥</button><button type="button" class="secondary" data-copy-uri>复制 URI</button></div><div class="field"><label>手动密钥</label><input readonly value="${escapeHtml(setup.secret)}" /></div><div class="field"><label>otpauth URI</label><textarea rows="3" readonly>${escapeHtml(setup.otpauthUrl)}</textarea></div></div></div><form id="enable-2fa"><div class="field"><label>新验证器中的 6 位验证码</label><input name="otp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required /></div><div class="error" data-enable-error></div><button class="primary" type="submit">${rebind ? '确认重新绑定' : '确认启用'}</button></form>`; $('[data-copy-secret]', backdrop).onclick = () => copyText(setup.secret, '手动密钥已复制'); $('[data-copy-uri]', backdrop).onclick = () => copyText(setup.otpauthUrl, 'otpauth URI 已复制'); $('#enable-2fa', backdrop).onsubmit = async (event) => { event.preventDefault(); try { await api('/api/auth/2fa/enable', { method:'POST', body:JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))) }); backdrop.remove(); notify(rebind ? '双因素认证已重新绑定' : '双因素认证已启用'); } catch (e) { $('[data-enable-error]', backdrop).textContent = e.message; } }; $('#enable-2fa [name="otp"]', backdrop).focus(); } catch (e) { if (error) error.textContent = e.message; else notify(e.message, 'error'); } };
-    if (status.enabled) {
-      render(`<p style="color:var(--muted);font-size:13px;line-height:1.6">双因素认证已启用。当前有 <strong data-trusted-count>${Number(status.trustedDeviceCount || 0)}</strong> 台受信任设备。重新绑定、停用或撤销设备都必须验证当前密码和旧验证码。</p><form id="manage-2fa"><div class="field"><label>当前密码</label><input name="currentPassword" type="password" autocomplete="current-password" required /></div><div class="field"><label>当前动态验证码</label><input name="otp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required /></div><div class="error" data-security-error></div><div class="security-actions"><button class="secondary" type="button" data-rebind>重新绑定验证器</button><button class="secondary" type="button" data-revoke-devices>撤销受信任设备</button><button class="secondary danger" type="submit">停用双因素认证</button></div></form><div id="setup-2fa"></div>`);
-      const manageForm = $('#manage-2fa', backdrop); manageForm.onsubmit = async (event) => { event.preventDefault(); try { await api('/api/auth/2fa/disable', { method:'POST', body:JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))) }); backdrop.remove(); notify('双因素认证已停用'); } catch (e) { $('[data-security-error]', backdrop).textContent = e.message; } };
-      $('[data-revoke-devices]', backdrop).onclick = async () => { const error = $('[data-security-error]', backdrop); error.textContent = ''; if (!manageForm.reportValidity()) return; try { await api('/api/auth/2fa/trusted-devices/revoke', { method:'POST', body:JSON.stringify(Object.fromEntries(new FormData(manageForm))) }); $('[data-trusted-count]', backdrop).textContent = '0'; notify('所有受信任设备已撤销'); } catch (e) { error.textContent = e.message; } };
-      $('[data-rebind]', backdrop).onclick = () => { if (!manageForm.reportValidity()) return; const data = Object.fromEntries(new FormData(manageForm)); showSetup({ currentPassword:data.currentPassword, currentOtp:data.otp }, true); };
-    } else {
-      render(`<p style="color:var(--muted);font-size:13px;line-height:1.6">启用后，登录需要密码和身份验证器验证码。生成二维码前需要重新验证当前密码。</p><form id="start-2fa-form"><div class="field"><label>当前密码</label><input name="currentPassword" type="password" autocomplete="current-password" required /></div><div class="error" data-security-error></div><button class="primary" type="submit">验证并生成二维码</button></form><div id="setup-2fa"></div>`);
-      $('#start-2fa-form', backdrop).onsubmit = (event) => { event.preventDefault(); showSetup(Object.fromEntries(new FormData(event.currentTarget)), false); };
-    }
+    backdrop.innerHTML = `<form class="modal settings-modal" id="profile-settings" role="dialog" aria-modal="true" aria-label="个人设置"><div class="modal-head"><h3>个人设置</h3><button type="button" class="icon-btn" data-close aria-label="关闭">×</button></div><div class="modal-body"><div class="settings-grid"><section class="settings-card${focusSection === 'avatar' ? ' is-highlighted' : ''}" data-settings-avatar-section><div class="settings-card-head"><h4>头像</h4><span class="settings-hint-pill">支持拖拽或滚轮缩放</span></div><div class="avatar-editor"><div class="avatar-dropzone" data-avatar-dropzone><div class="avatar-stage"><canvas width="256" height="256" data-avatar-canvas></canvas><span class="avatar-guide-ring" aria-hidden="true"></span></div><span class="avatar-drop-hint" aria-hidden="true">松开即可载入头像</span></div><div class="avatar-editor-actions"><label class="secondary file-picker-btn"><span>选择图片</span><input type="file" class="sr-file-input" accept="image/png,image/jpeg,image/webp" data-avatar-file /></label><button class="secondary" type="button" data-avatar-reset>重置位置</button><button class="secondary danger" type="button" data-avatar-remove>移除头像</button></div><div class="field avatar-zoom-field"><label><span>缩放比例</span><strong data-avatar-zoom-val>1.00×</strong></label><div class="avatar-zoom-controls"><button type="button" class="avatar-zoom-btn" data-avatar-zoom-out aria-label="缩小头像">−</button><input type="range" min="1" max="3" step="0.01" value="1" data-avatar-zoom /><button type="button" class="avatar-zoom-btn" data-avatar-zoom-in aria-label="放大头像">＋</button></div></div><small>支持 10 MB 以内的 JPG、PNG 或 WebP；拖动调整构图，保存时自动居中裁剪。</small></div></section><section class="settings-card"><div class="settings-card-head"><h4>界面与终端</h4><span class="settings-hint-pill">跨设备同步</span></div><div class="field"><label>全局界面字体</label><select name="fontFamily"><option value="system">系统默认</option><option value="modern">现代无衬线</option><option value="serif">衬线字体</option><option value="monospace">等宽字体</option></select></div><div class="field"><label><span>终端字号</span><strong data-terminal-size>${currentSize} px</strong></label><input name="terminalFontSize" type="range" min="11" max="24" step="1" value="${currentSize}" /></div><div class="settings-preview" data-settings-preview><div class="settings-preview-ui" data-preview-ui>NexTerm 工作区 · 界面字体实时预览</div><div class="settings-preview-term" data-preview-term><span class="preview-prompt">dev@nexterm</span>:<span class="preview-path">~/app</span>$ codex --status</div></div><p class="settings-note">字体设置保存在账户中，对所有服务器标签全局生效。</p><div class="settings-links"><button class="settings-link-card" type="button" data-approval-settings><span class="settings-link-icon tone-blue">${ICONS.approval}</span><span class="settings-link-copy"><strong>自动审批模型</strong><small>${escapeHtml(defaultModel ? `默认：${maskApprovalSecrets(defaultModel.name)}` : '配置 CLI 自动审批大模型')}</small></span><span class="user-menu-badge ${enabledModels.length ? 'tone-blue' : 'tone-neutral'}">${enabledModels.length ? `${enabledModels.length} 可用` : '未配置'}</span><span class="settings-link-arrow" aria-hidden="true">${ICONS.chevronRight}</span></button><button class="settings-link-card" type="button" data-security-settings><span class="settings-link-icon tone-teal">${ICONS.security}</span><span class="settings-link-copy"><strong>安全与密码</strong><small>修改登录密码、双因素认证与受信任设备</small></span><span class="user-menu-badge ${state.user?.totpEnabled ? 'tone-accent' : 'tone-warn'}">${state.user?.totpEnabled ? '2FA 已开' : '建议开启'}</span><span class="settings-link-arrow" aria-hidden="true">${ICONS.chevronRight}</span></button></div></section></div><div class="error" data-settings-error></div></div><div class="modal-actions"><button type="button" class="secondary" data-close>取消</button><button type="submit" class="primary" data-settings-submit>保存设置</button></div></form>`;
     document.body.appendChild(backdrop);
+    const form = $('#profile-settings', backdrop);
+    const canvas = $('[data-avatar-canvas]', backdrop);
+    const context = canvas.getContext('2d');
+    const dropzone = $('[data-avatar-dropzone]', backdrop);
+    const zoomInput = $('[data-avatar-zoom]', backdrop);
+    const zoomVal = $('[data-avatar-zoom-val]', backdrop);
+    const zoomOutBtn = $('[data-avatar-zoom-out]', backdrop);
+    const zoomInBtn = $('[data-avatar-zoom-in]', backdrop);
+    const resetBtn = $('[data-avatar-reset]', backdrop);
+    const removeBtn = $('[data-avatar-remove]', backdrop);
+    const fileInput = $('[data-avatar-file]', backdrop);
+    const fontSelect = $('[name="fontFamily"]', form);
+    const terminalSize = $('[name="terminalFontSize"]', form);
+    const previewUi = $('[data-preview-ui]', form);
+    const previewTerm = $('[data-preview-term]', form);
+    fontSelect.value = preferences.fontFamily || 'system';
+    const editor = { image:null, zoom:1, offsetX:0, offsetY:0, dragging:false, lastX:0, lastY:0, removed:!state.user?.avatar, dirty:false, loadToken:0 };
+    const syncAvatarControls = () => {
+      const hasImage = Boolean(editor.image);
+      zoomInput.value = String(editor.zoom);
+      zoomInput.disabled = !hasImage;
+      zoomOutBtn.disabled = !hasImage || editor.zoom <= 1.001;
+      zoomInBtn.disabled = !hasImage || editor.zoom >= 2.999;
+      resetBtn.disabled = !hasImage || (Math.abs(editor.zoom - 1) < 0.005 && Math.abs(editor.offsetX) < 0.5 && Math.abs(editor.offsetY) < 0.5);
+      removeBtn.disabled = !hasImage;
+      zoomVal.textContent = `${editor.zoom.toFixed(2)}×`;
+      canvas.classList.toggle('has-image', hasImage);
+    };
+    const drawAvatar = () => {
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      if (!editor.image) {
+        const grad = context.createLinearGradient(0, 0, canvas.width, canvas.height);
+        grad.addColorStop(0, '#66e3b4');
+        grad.addColorStop(1, '#53b7ff');
+        context.fillStyle = grad;
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.fillStyle = '#072219';
+        context.font = '800 84px sans-serif';
+        context.textAlign = 'center';
+        context.textBaseline = 'middle';
+        context.fillText(userInitials(), 128, 134);
+        syncAvatarControls();
+        return;
+      }
+      context.fillStyle = '#0e1722';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      const base = Math.max(canvas.width / editor.image.naturalWidth, canvas.height / editor.image.naturalHeight);
+      const scale = base * editor.zoom;
+      const width = editor.image.naturalWidth * scale;
+      const height = editor.image.naturalHeight * scale;
+      const maxX = Math.max(0, (width - canvas.width) / 2);
+      const maxY = Math.max(0, (height - canvas.height) / 2);
+      editor.offsetX = Math.max(-maxX, Math.min(maxX, editor.offsetX));
+      editor.offsetY = Math.max(-maxY, Math.min(maxY, editor.offsetY));
+      context.drawImage(editor.image, (canvas.width - width) / 2 + editor.offsetX, (canvas.height - height) / 2 + editor.offsetY, width, height);
+      syncAvatarControls();
+    };
+    const loadEditorImage = (source, { markDirty = false } = {}) => {
+      const token = ++editor.loadToken;
+      const image = new Image();
+      image.onload = () => { if (token !== editor.loadToken) return; editor.image = image; editor.zoom = 1; editor.offsetX = 0; editor.offsetY = 0; editor.removed = false; if (markDirty) editor.dirty = true; drawAvatar(); };
+      image.onerror = () => { if (token === editor.loadToken) notify('头像图片读取失败', 'error'); };
+      image.src = source;
+    };
+    const loadAvatarFile = (file) => {
+      if (!file) return;
+      if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size > 10 * 1024 * 1024) {
+        notify('请选择 10 MB 以内的 JPG、PNG 或 WebP 图片', 'error');
+        fileInput.value = '';
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => loadEditorImage(reader.result, { markDirty: true });
+      reader.readAsDataURL(file);
+    };
+    if (state.user?.avatar) loadEditorImage(state.user.avatar, { markDirty: false }); else drawAvatar();
+    fileInput.onchange = () => loadAvatarFile(fileInput.files?.[0]);
+    const setZoom = (nextZoom) => {
+      if (!editor.image) return;
+      editor.zoom = Math.max(1, Math.min(3, Number(nextZoom) || 1));
+      editor.dirty = true;
+      drawAvatar();
+    };
+    zoomInput.oninput = () => setZoom(zoomInput.value);
+    zoomOutBtn.onclick = () => setZoom(Math.round((editor.zoom - 0.15) * 100) / 100);
+    zoomInBtn.onclick = () => setZoom(Math.round((editor.zoom + 0.15) * 100) / 100);
+    resetBtn.onclick = () => { if (!editor.image) return; editor.zoom = 1; editor.offsetX = 0; editor.offsetY = 0; editor.dirty = true; drawAvatar(); };
+    removeBtn.onclick = () => { if (!editor.image && editor.removed) return; editor.loadToken += 1; editor.image = null; editor.removed = true; editor.zoom = 1; editor.offsetX = 0; editor.offsetY = 0; editor.dirty = true; fileInput.value = ''; drawAvatar(); };
+    canvas.addEventListener('wheel', (event) => {
+      if (!editor.image) return;
+      event.preventDefault();
+      const step = event.deltaY < 0 ? 0.12 : -0.12;
+      setZoom(Math.round((editor.zoom + step) * 100) / 100);
+    }, { passive: false });
+    canvas.onpointerdown = (event) => { if (!editor.image) return; editor.dragging = true; editor.lastX = event.clientX; editor.lastY = event.clientY; canvas.setPointerCapture(event.pointerId); };
+    canvas.onpointermove = (event) => { if (!editor.dragging) return; const factor = canvas.width / canvas.clientWidth; editor.offsetX += (event.clientX - editor.lastX) * factor; editor.offsetY += (event.clientY - editor.lastY) * factor; editor.lastX = event.clientX; editor.lastY = event.clientY; editor.dirty = true; drawAvatar(); };
+    canvas.onpointerup = canvas.onpointercancel = () => { editor.dragging = false; };
+    dropzone.addEventListener('dragover', (event) => { event.preventDefault(); dropzone.classList.add('is-dragover'); });
+    dropzone.addEventListener('dragleave', (event) => { if (!dropzone.contains(event.relatedTarget)) dropzone.classList.remove('is-dragover'); });
+    dropzone.addEventListener('drop', (event) => { event.preventDefault(); dropzone.classList.remove('is-dragover'); const file = event.dataTransfer?.files?.[0]; if (file) loadAvatarFile(file); });
+    const updatePreview = () => {
+      const size = Number(terminalSize.value);
+      $('[data-terminal-size]', form).textContent = `${size} px`;
+      if (previewUi) previewUi.style.fontFamily = FONT_STACKS[fontSelect.value] || FONT_STACKS.system;
+      if (previewTerm) previewTerm.style.fontSize = `${size}px`;
+    };
+    fontSelect.onchange = updatePreview;
+    terminalSize.oninput = updatePreview;
+    updatePreview();
+    const isFormDirty = () => editor.dirty || fontSelect.value !== (preferences.fontFamily || 'system') || Number(terminalSize.value) !== currentSize;
+    const close = attachModalDismiss(backdrop, { canDismiss: (reason) => reason !== 'backdrop' || !isFormDirty() });
+    backdrop.querySelectorAll('[data-close]').forEach((button) => { button.onclick = () => close(); });
+    $('[data-approval-settings]', backdrop).onclick = () => { close({ restoreFocus: false }); openApprovalSettings(); };
+    $('[data-security-settings]', backdrop).onclick = () => { close({ restoreFocus: false }); openSecurityModal({ tab: 'mfa' }); };
+    if (focusSection === 'avatar') $('[data-settings-avatar-section]', backdrop)?.scrollIntoView({ block: 'nearest' });
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const error = $('[data-settings-error]', form); error.textContent = '';
+      const submitBtn = $('[data-settings-submit]', form);
+      const payload = { preferences:{ ...(state.user?.preferences || {}), fontFamily:fontSelect.value, terminalFontSize:Number(terminalSize.value) } };
+      if (editor.dirty) payload.avatar = editor.image ? canvas.toDataURL('image/jpeg', 0.88) : '';
+      submitBtn.disabled = true; submitBtn.textContent = '保存中…';
+      try {
+        const result = await api('/api/auth/profile', { method:'PUT', body:JSON.stringify(payload) });
+        state.user = result.user;
+        localStorage.removeItem(MOBILE_FONT_STORAGE_KEY);
+        renderUserHeader();
+        close();
+        notify('个人设置已保存');
+      } catch (e) {
+        error.textContent = e.message;
+        submitBtn.disabled = false; submitBtn.textContent = '保存设置';
+      }
+    };
+  }
+  async function openSecurityModal({ tab = 'mfa' } = {}) {
+    let status; try { status = await api('/api/auth/2fa/status'); } catch (e) { notify(e.message, 'error'); return; }
+    if (state.user) state.user.totpEnabled = Boolean(status.enabled);
+    syncUserMenuContent();
+    let activeTab = tab === 'password' ? 'password' : 'mfa';
+    const backdrop = document.createElement('div'); backdrop.className = 'modal-backdrop';
+    document.body.appendChild(backdrop);
+    const close = attachModalDismiss(backdrop, { allowBackdropClick: false });
+    const renderEventsHtml = () => Array.isArray(status.recentEvents) && status.recentEvents.length
+      ? `<div class="security-event-list"><h4>最近安全事件</h4>${status.recentEvents.map((item) => {
+        const isWarn = /fail|block|disabled|revoked/i.test(String(item.type || ''));
+        return `<div class="security-event"><span class="security-event-dot ${isWarn ? 'is-warn' : 'is-ok'}" aria-hidden="true"></span><div class="security-event-copy"><strong>${escapeHtml(item.message || item.type)}</strong><span>${escapeHtml(new Date(item.time).toLocaleString())}${item.ip ? ` · ${escapeHtml(item.ip)}` : ''}</span></div></div>`;
+      }).join('')}</div>`
+      : '';
+    const renderView = () => {
+      const mfaBanner = status.enabled
+        ? `<div class="security-banner is-safe"><span class="security-banner-icon">${ICONS.security}</span><div class="security-banner-copy"><strong>双因素认证已启用</strong><span>当前有 <b data-trusted-count>${Number(status.trustedDeviceCount || 0)}</b> 台受信任设备。重新绑定、停用或撤销设备需验证当前密码和动态验证码。</span></div></div>`
+        : `<div class="security-banner is-warn"><span class="security-banner-icon">${ICONS.security}</span><div class="security-banner-copy"><strong>双因素认证未启用</strong><span>开启后每次新设备登录均需输入 FreeOTP 等验证器的 6 位动态码，显著提升服务器凭据安全性。</span></div></div>`;
+      const mfaContent = status.enabled
+        ? `${mfaBanner}<form id="manage-2fa"><div class="grid-2"><div class="field"><label>当前密码</label><input name="currentPassword" type="password" autocomplete="current-password" required /></div><div class="field"><label>当前动态验证码</label><input name="otp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6 位数字" required /></div></div><div class="error" data-security-error></div><div class="security-actions"><button class="secondary" type="button" data-rebind>重新绑定验证器</button><button class="secondary" type="button" data-revoke-devices>撤销受信任设备</button><button class="secondary danger" type="submit">停用双因素认证</button></div></form><div id="setup-2fa"></div>`
+        : `${mfaBanner}<form id="start-2fa-form"><div class="field"><label>当前密码</label><input name="currentPassword" type="password" autocomplete="current-password" required /></div><div class="error" data-security-error></div><button class="primary" type="submit">验证并生成二维码</button></form><div id="setup-2fa"></div>`;
+      const passwordContent = `<div class="security-banner is-info"><span class="security-banner-icon">${ICONS.password}</span><div class="security-banner-copy"><strong>修改管理员登录密码</strong><span>保存后将自动撤销其他旧会话与受信任设备，当前浏览器保持登录。</span></div></div><form id="account-change-password-form"><div class="field"><label>当前密码</label><input name="currentPassword" type="password" autocomplete="current-password" required /></div><div class="grid-2"><div class="field"><label>新密码（至少 12 位）</label><input name="newPassword" type="password" autocomplete="new-password" minlength="12" required /></div><div class="field"><label>确认新密码</label><input name="confirmPassword" type="password" autocomplete="new-password" minlength="12" required /></div></div><div class="password-rules" data-password-rules><span data-rule="length">≥ 12 位字符</span><span data-rule="username">不含用户名</span><span data-rule="repeat">非单一重复字符</span><span data-rule="match">两次输入一致</span></div>${status.enabled ? '<div class="field"><label>动态验证码（已开启 2FA）</label><input name="otp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="请输入 6 位动态验证码" required /></div>' : ''}<div class="error" data-password-error></div><button class="primary" type="submit" data-password-submit>更新密码</button></form>`;
+      backdrop.innerHTML = `<div class="modal security-modal" role="dialog" aria-modal="true" aria-label="安全与密码"><div class="modal-head"><h3>安全与密码</h3><button type="button" class="icon-btn" data-close aria-label="关闭">×</button></div><div class="modal-body"><div class="security-tabs" role="tablist"><button type="button" role="tab" class="security-tab${activeTab === 'mfa' ? ' active' : ''}" aria-selected="${activeTab === 'mfa'}" data-security-tab="mfa">${ICONS.security}<span>双因素认证</span></button><button type="button" role="tab" class="security-tab${activeTab === 'password' ? ' active' : ''}" aria-selected="${activeTab === 'password'}" data-security-tab="password">${ICONS.password}<span>修改密码</span></button></div>${activeTab === 'mfa' ? mfaContent : passwordContent}${renderEventsHtml()}</div></div>`;
+      backdrop.querySelector('[data-close]').onclick = () => close();
+      backdrop.querySelectorAll('[data-security-tab]').forEach((btn) => {
+        btn.onclick = () => {
+          const next = btn.dataset.securityTab === 'password' ? 'password' : 'mfa';
+          if (next === activeTab) return;
+          activeTab = next;
+          renderView();
+        };
+      });
+      if (activeTab === 'mfa') {
+        const showSetup = async (credentials, rebind = false) => {
+          const error = $('[data-security-error]', backdrop); if (error) error.textContent = '';
+          try {
+            const setup = await api('/api/auth/2fa/setup', { method:'POST', body:JSON.stringify(credentials) });
+            if (!setup?.qrDataUrl) throw new Error('二维码暂不可用，请重建并重启 NexTerm 服务');
+            const container = $('#setup-2fa', backdrop);
+            container.innerHTML = `<div class="totp-setup"><div class="totp-qr"><img src="${escapeHtml(setup.qrDataUrl)}" alt="扫描此二维码绑定身份验证器" /><small>用 FreeOTP 扫描二维码</small></div><div class="totp-setup-details"><p class="setup-hint">打开 FreeOTP 扫描二维码，再输入应用显示的 6 位验证码。新的 MFA 生效后，旧会话和受信任设备会立即失效。</p><div class="setup-actions"><button type="button" class="secondary" data-copy-secret>复制手动密钥</button><button type="button" class="secondary" data-copy-uri>复制 URI</button></div><div class="field"><label>手动密钥</label><input readonly value="${escapeHtml(setup.secret)}" /></div><div class="field"><label>otpauth URI</label><textarea rows="3" readonly>${escapeHtml(setup.otpauthUrl)}</textarea></div></div></div><form id="enable-2fa"><div class="field"><label>新验证器中的 6 位验证码</label><input name="otp" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required /></div><div class="error" data-enable-error></div><button class="primary" type="submit">${rebind ? '确认重新绑定' : '确认启用'}</button></form>`;
+            $('[data-copy-secret]', backdrop).onclick = () => copyText(setup.secret, '手动密钥已复制');
+            $('[data-copy-uri]', backdrop).onclick = () => copyText(setup.otpauthUrl, 'otpauth URI 已复制');
+            $('#enable-2fa', backdrop).onsubmit = async (event) => {
+              event.preventDefault();
+              try {
+                await api('/api/auth/2fa/enable', { method:'POST', body:JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))) });
+                if (state.user) state.user.totpEnabled = true;
+                renderUserHeader();
+                close();
+                notify(rebind ? '双因素认证已重新绑定' : '双因素认证已启用');
+              } catch (e) { $('[data-enable-error]', backdrop).textContent = e.message; }
+            };
+            $('#enable-2fa [name="otp"]', backdrop).focus();
+          } catch (e) { if (error) error.textContent = e.message; else notify(e.message, 'error'); }
+        };
+        if (status.enabled) {
+          const manageForm = $('#manage-2fa', backdrop);
+          manageForm.onsubmit = async (event) => {
+            event.preventDefault();
+            try {
+              await api('/api/auth/2fa/disable', { method:'POST', body:JSON.stringify(Object.fromEntries(new FormData(event.currentTarget))) });
+              if (state.user) state.user.totpEnabled = false;
+              renderUserHeader();
+              close();
+              notify('双因素认证已停用');
+            } catch (e) { $('[data-security-error]', backdrop).textContent = e.message; }
+          };
+          $('[data-revoke-devices]', backdrop).onclick = async () => {
+            const error = $('[data-security-error]', backdrop); error.textContent = '';
+            if (!manageForm.reportValidity()) return;
+            try {
+              await api('/api/auth/2fa/trusted-devices/revoke', { method:'POST', body:JSON.stringify(Object.fromEntries(new FormData(manageForm))) });
+              status.trustedDeviceCount = 0;
+              $('[data-trusted-count]', backdrop).textContent = '0';
+              notify('所有受信任设备已撤销');
+            } catch (e) { error.textContent = e.message; }
+          };
+          $('[data-rebind]', backdrop).onclick = () => {
+            if (!manageForm.reportValidity()) return;
+            const data = Object.fromEntries(new FormData(manageForm));
+            showSetup({ currentPassword:data.currentPassword, currentOtp:data.otp }, true);
+          };
+        } else {
+          $('#start-2fa-form', backdrop).onsubmit = (event) => { event.preventDefault(); showSetup(Object.fromEntries(new FormData(event.currentTarget)), false); };
+        }
+      } else {
+        const pwdForm = $('#account-change-password-form', backdrop);
+        const newInput = $('[name="newPassword"]', pwdForm);
+        const confirmInput = $('[name="confirmPassword"]', pwdForm);
+        const usernameLower = String(state.user?.username || '').toLowerCase();
+        const syncRules = () => {
+          const next = newInput.value;
+          const confirmVal = confirmInput.value;
+          const checks = {
+            length: next.length >= 12,
+            username: next.length > 0 && (!usernameLower || !next.toLowerCase().includes(usernameLower)),
+            repeat: next.length > 0 && !/^(.)\1+$/.test(next),
+            match: next.length > 0 && next === confirmVal
+          };
+          Object.entries(checks).forEach(([key, ok]) => {
+            const el = $(`[data-rule="${key}"]`, pwdForm);
+            if (el) el.classList.toggle('is-pass', ok);
+          });
+        };
+        newInput.oninput = syncRules;
+        confirmInput.oninput = syncRules;
+        pwdForm.onsubmit = async (event) => {
+          event.preventDefault();
+          const err = $('[data-password-error]', pwdForm); err.textContent = '';
+          const submitBtn = $('[data-password-submit]', pwdForm);
+          submitBtn.disabled = true; submitBtn.textContent = '正在更新…';
+          try {
+            await api('/api/auth/change-password', { method:'POST', body:JSON.stringify(Object.fromEntries(new FormData(pwdForm))) });
+            notify('密码已更新，其他旧会话已撤销');
+            try { status = await api('/api/auth/2fa/status'); } catch { /* ignore */ }
+            renderView();
+          } catch (e) {
+            err.textContent = e.message;
+            submitBtn.disabled = false; submitBtn.textContent = '更新密码';
+          }
+        };
+      }
+    };
+    renderView();
   }
   function openServerModal(server = null) {
     const editing = Boolean(server); const colors = [{ value:'', label:'无' }, { value:'#ef4444', label:'红' }, { value:'#f97316', label:'橙' }, { value:'#eab308', label:'黄' }, { value:'#22c55e', label:'绿' }, { value:'#06b6d4', label:'青' }, { value:'#3b82f6', label:'蓝' }, { value:'#8b5cf6', label:'紫' }]; let selectedColor = server?.color || '';
@@ -5320,8 +5924,8 @@ function closeTab(tabId) { const tab = state.tabs.get(tabId); if (!tab) return; 
     }
   });
   window.addEventListener('focus', resumeSessions);
-  window.addEventListener('online', () => { showOnlineToast(); resumeSessions(); });
-  window.addEventListener('offline', () => { showOfflineToast(); });
+  window.addEventListener('online', () => { showOnlineToast(); syncUserMenuContent(); resumeSessions(); });
+  window.addEventListener('offline', () => { showOfflineToast(); syncUserMenuContent(); });
   const releaseVncFrames = (closeDecoder = false) => { state.tabs.forEach((tab) => { try { tab?.vnc?.rfb?._vncUnpinVideoFrames?.(closeDecoder); } catch { /* ignore */ } }); };
   // 后台只释放已经解码完成的帧，保留 VideoDecoder 继续处理在途数据；关页
   // 或断开时才关闭解码器，避免恢复后因缺少关键帧而停住。

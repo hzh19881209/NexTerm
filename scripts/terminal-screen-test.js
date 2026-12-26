@@ -2022,3 +2022,88 @@ test('3D animated geometric brand icon across login, workspace, about modal and 
   assert.ok(htmlText.includes(`/nexterm.svg?v=${buildTag}`), 'index.html favicon must carry cache-busting query');
   assert.match(appSourceText, /if \(!waitingColors\.length && !working\)[\s\S]{0,360}NEXTERM_ICON_URL/);
 });
+
+test('upgraded top-right avatar account center, quick controls, settings preview, password tab and server contracts', () => {
+  const appSourceText = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  const cssText = fs.readFileSync(path.join(__dirname, '../public/styles.css'), 'utf8');
+  const htmlText = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
+  const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
+
+  // 1) Server exposes totpEnabled boolean on publicUser and merges preferences on profile updates
+  assert.match(serverSource, /function publicUser\(user\)\s*\{[\s\S]{0,400}totpEnabled:\s*Boolean\(user\.totpEnabled\)/);
+  assert.match(serverSource, /app\.put\('\/api\/auth\/profile'[\s\S]{0,450}userPreferences\(\{\s*\.\.\.\(req\.account\.preferences \|\| \{\}\),\s*\.\.\.incoming\s*\},\s*req\.account\)/);
+
+  // 2) Top-right trigger pill & structured account popover (no raw emoji icon, keyboard nav, clean listener teardown)
+  assert.doesNotMatch(appSourceText, /<span>🧬<\/span>/, 'Evolution menu entry must use unified SVG icon instead of raw emoji');
+  assert.match(appSourceText, /evolution:'<svg class="ui-icon"/);
+  for (const attr of [
+    'class="user-trigger"',
+    'aria-haspopup="menu"',
+    'aria-controls="user-menu"',
+    'data-user-online-dot',
+    'data-user-trigger-badge',
+    'data-user-avatar-edit',
+    'data-menu-2fa-pill',
+    'data-menu-stat-servers',
+    'data-menu-stat-tabs',
+    'data-menu-stat-models',
+    'data-menu-font-dec',
+    'data-menu-font-inc',
+    'data-menu-font-family="system"',
+    'data-user-settings',
+    'data-user-approval',
+    'data-user-security',
+    'data-user-evolution',
+    'data-user-about',
+    'data-user-logout'
+  ]) {
+    assert.ok(appSourceText.includes(attr), `User avatar menu missing ${attr}`);
+  }
+  assert.match(appSourceText, /async function requestLogout\(/);
+  assert.match(appSourceText, /state\.userMenuCleanup\s*=/);
+  assert.match(appSourceText, /function attachModalDismiss\(/);
+
+  // 3) Settings modal: drag-drop avatar, wheel zoom, reset, touch-safe file input without `hidden`, lossless dirty guard & live preview
+  const settingsStart = appSourceText.indexOf('  function openSettingsModal(');
+  const settingsEnd = appSourceText.indexOf('  async function openSecurityModal(');
+  assert.ok(settingsStart >= 0 && settingsEnd > settingsStart);
+  const settingsCode = appSourceText.slice(settingsStart, settingsEnd);
+  assert.doesNotMatch(settingsCode, /type="file"[^>]*\bhidden\b/, 'Avatar file input must avoid display:none `hidden` attribute');
+  assert.match(settingsCode, /class="sr-file-input"/);
+  assert.match(settingsCode, /data-avatar-dropzone/);
+  assert.match(settingsCode, /data-avatar-reset/);
+  assert.match(settingsCode, /canvas\.addEventListener\('wheel'/);
+  assert.match(settingsCode, /if \(editor\.dirty\) payload\.avatar/);
+  assert.match(settingsCode, /data-settings-preview/);
+
+  // 4) Security modal: dual tabs (MFA + change password) wired to /api/auth/change-password
+  const secStart = settingsEnd;
+  const secEnd = appSourceText.indexOf('  function openServerModal(');
+  assert.ok(secEnd > secStart);
+  const secCode = appSourceText.slice(secStart, secEnd);
+  assert.match(secCode, /data-security-tab="mfa"/);
+  assert.match(secCode, /data-security-tab="password"/);
+  assert.match(secCode, /\/api\/auth\/change-password/);
+  assert.match(secCode, /data-password-rules/);
+
+  // 5) Isolated unit test for formatCompactLoginTime
+  const fmtStart = appSourceText.indexOf('  function formatCompactLoginTime(');
+  const fmtEnd = appSourceText.indexOf('  function updateEvolutionSummary(');
+  assert.ok(fmtStart >= 0 && fmtEnd > fmtStart);
+  const fmtCtx = vm.createContext({ Date });
+  vm.runInContext(appSourceText.slice(fmtStart, fmtEnd), fmtCtx);
+  assert.equal(fmtCtx.formatCompactLoginTime(''), '');
+  assert.equal(fmtCtx.formatCompactLoginTime('not-a-date'), '');
+  assert.match(fmtCtx.formatCompactLoginTime(new Date().toISOString()), /^今天 \d{2}:\d{2}$/);
+  const yesterdayIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  assert.match(fmtCtx.formatCompactLoginTime(yesterdayIso), /^昨天 \d{2}:\d{2}$/);
+
+  // 6) CSS coverage & cache-busting alignment
+  for (const selector of ['.user-trigger', '.user-menu', '.user-menu-header', '.user-menu-quick', '.user-menu-item', '.security-tabs', '.settings-preview', '.avatar-dropzone', '.about-version-pill']) {
+    assert.ok(cssText.includes(selector), `styles.css missing ${selector}`);
+  }
+  const buildTag = appSourceText.match(/const CLIENT_BUILD_TAG = '([^']+)';/)[1];
+  assert.ok(htmlText.includes(`/styles.css?v=${buildTag}`), 'styles.css cache tag must match CLIENT_BUILD_TAG');
+  assert.ok(htmlText.includes(`/app.js?v=${buildTag}`), 'app.js cache tag must match CLIENT_BUILD_TAG');
+  assert.ok(htmlText.includes(`/nexterm.svg?v=${buildTag}`), 'nexterm.svg cache tag must match CLIENT_BUILD_TAG');
+});
